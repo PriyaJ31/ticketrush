@@ -26,6 +26,9 @@ app:
     secret: ${JWT_SECRET}
     ttl: ${JWT_TTL_MINUTES:60}m
     issuer: ticketrush
+  holds:
+    # How long a seat hold lives in Redis before it expires on its own.
+    ttl: ${HOLD_TTL_SECONDS:600}s
   seed:
     enabled: ${SEED_ENABLED:false}
 

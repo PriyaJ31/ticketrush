@@ -35,6 +35,6 @@ public class AuthController {
     /** Returns the user the bearer token belongs to. */
     @GetMapping("/me")
     public UserResponse me(@AuthenticationPrincipal Jwt jwt) {
-        return authService.getUser(Long.valueOf(jwt.getSubject()));
+        return authService.getUser(CurrentUser.id(jwt));
     }
 }

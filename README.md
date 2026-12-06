@@ -3,7 +3,7 @@
 A high-concurrency ticket booking platform. Design goal: **zero double bookings under heavy
 concurrent load, with idempotent payments.**
 
-> Work in progress. Done so far: project setup, JWT authentication, and read APIs for events and seats.
+> Work in progress. Done so far: project setup, JWT authentication, event and seat APIs, Redis seat holds, and race-safe booking.
 
 ## Stack
 
@@ -38,6 +38,13 @@ curl localhost:8080/api/events/1/seats
 curl localhost:8080/api/auth/me -H 'Authorization: Bearer PASTE_TOKEN_HERE'
 ```
 
+Book a seat (use the token from login, and ids from the events and seats calls):
+
+```bash
+curl -X POST localhost:8080/api/events/1/seats/5/hold -H 'Authorization: Bearer PASTE_TOKEN_HERE'
+curl -X POST localhost:8080/api/bookings -H 'Authorization: Bearer PASTE_TOKEN_HERE' -H 'Content-Type: application/json' -d '{"eventId":1,"seatIds":[5]}'
+```
+
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `POST /api/auth/register` | public | Create an account |
@@ -45,7 +52,11 @@ curl localhost:8080/api/auth/me -H 'Authorization: Bearer PASTE_TOKEN_HERE'
 | `GET /api/auth/me` | token | Current user |
 | `GET /api/events` | public | List events |
 | `GET /api/events/{id}` | public | Event details |
-| `GET /api/events/{id}/seats` | public | Seat map |
+| `GET /api/events/{id}/seats` | public | Seat map: `AVAILABLE`, `HELD` or `BOOKED` |
+| `POST /api/events/{id}/seats/{seatId}/hold` | token | Hold a seat for 10 minutes |
+| `DELETE /api/events/{id}/seats/{seatId}/hold` | token | Release your hold |
+| `POST /api/bookings` | token | Confirm a booking for seats you hold (max 6) |
+| `GET /api/bookings` | token | Your bookings |
 
 Every error uses one JSON shape: `timestamp`, `status`, `error`, `message`, `path`, `fieldErrors`.
 

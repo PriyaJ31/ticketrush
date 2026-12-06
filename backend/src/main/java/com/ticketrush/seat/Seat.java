@@ -50,6 +50,11 @@ public class Seat {
         this.status = SeatStatus.AVAILABLE;
     }
 
+    /** The only way to change a seat's status. Hibernate bumps the version when this is flushed. */
+    public void markBooked() {
+        this.status = SeatStatus.BOOKED;
+    }
+
     public Long getId() {
         return id;
     }
