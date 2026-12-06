@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: ticketrush
+  config:
+    # Loads ../.env when run from backend/. Real environment variables take precedence.
+    import: optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:ticketrush}
+    username: ${POSTGRES_USER:ticketrush}
+    password: ${POSTGRES_PASSWORD}
+  jpa:
+    # Flyway owns the schema; Hibernate only checks that entities match it.
+    hibernate:
+      ddl-auto: validate
+    # No lazy loading outside the service layer.
+    open-in-view: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      # Shows UP/DOWN per dependency without leaking connection details.
+      show-components: always
