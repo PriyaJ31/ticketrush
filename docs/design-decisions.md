@@ -86,7 +86,7 @@ a paid booking must not turn into an error.
 - The mock provider keeps its state in memory, so a restart forgets past charges.
 - No cancellation. When added, it must delete or archive the `booking_seats` rows so the seat can be
   sold again.
-- Seat-map changes are not pushed to browsers until the WebSocket work in Phase 5.
+- The live seat map runs on an in-memory broker, so it works for one API instance only (see below).
 
 ## Idempotency keys make retries safe
 Networks fail after the work is done, so clients must be able to retry. `POST /api/bookings` requires an
@@ -133,3 +133,53 @@ amount stored on first contact is the one used on every retry.
 ## Per-user idempotency scope (deliberate small deviation)
 The original brief said `payments (unique idempotency_key)`. The key is unique per user instead
 (`UNIQUE (user_id, idempotency_key)`), so a user can never block or collide with another user's keys.
+
+## Transactional outbox instead of publishing from the booking code
+Writing to the database and then to Redis are two separate systems, so one can succeed while the other fails:
+a crash between them either loses the notification or announces a booking that was rolled back. Instead the
+booking transaction also inserts an outbox row (`OutboxService.record` refuses to run outside a transaction),
+and a separate worker publishes it. Either both exist or neither does. Trade-off: the notification arrives up to
+a polling interval (500 ms) later, and the table grows (old rows are never deleted yet).
+
+## At-least-once delivery, made safe by deduplication
+The publisher can crash after the XADD but before marking the row published, and a consumer can crash after
+sending but before acknowledging. Both lead to a repeat, so exactly-once is not promised. Instead each outbox id
+has a Redis key: "sending" for 60 seconds (a lease, so a crashed consumer's message can be retried soon) and
+"sent" for 7 days. A repeat of a sent id is acknowledged and skipped. A test delivers the same entry twice and
+expects one notification.
+
+## SKIP LOCKED lets several publishers share the table
+The publisher selects unpublished rows with `FOR UPDATE SKIP LOCKED`, so a second instance takes different rows
+instead of waiting or sending the same ones. A test runs four publishers at once over 200 rows and expects each
+row published exactly once.
+
+## Poison messages go to a dead-letter stream
+A message that fails every time would otherwise be retried forever. After `max-deliveries` attempts it is copied
+to `stream:booking-events:dlq` and acknowledged, so the consumer group moves on and an operator can inspect it.
+Notification logs mask the email address (`j***@example.com`).
+
+## Live seat updates: best effort, unlike notifications
+A missed notification is a real problem, so that path is durable. A missed seat-map update is not: the next
+update or a page reload corrects it, and the database still refuses a double booking. So seat updates are
+broadcast directly and never fail the request that caused them.
+
+## The WebSocket is public and read-only
+The seat map is already public over REST, so connecting needs no token. The server rejects any client SEND and
+any subscription outside `/topic/events/{id}/seats`, so a client cannot inject a fake "BOOKED" message or listen
+to other traffic. Allowed origins come from `WEBSOCKET_ALLOWED_ORIGINS`.
+
+## Expired holds are not broadcast
+Redis expires a hold silently, with no event to hook into. The HELD message carries `expiresAt`, and clients
+release the seat when it passes. Trade-off: a client with a wrong clock can show a seat as held a little too
+long or too short; booking still goes through the server and the database.
+
+## Known limitations of the Phase 5 messaging
+- The in-memory STOMP broker lives inside one JVM. With several API instances an update would only reach
+  clients connected to the instance that handled the request; fixing that needs a broker relay or Redis pub/sub.
+- Notification order is not guaranteed (retries and several consumers), and nothing needs it.
+- The workers poll every 500 ms rather than blocking on Redis, which keeps the code simple at the cost of a
+  little idle load.
+- A client that subscribes just after loading the seat map can miss an update made in between. Reloading the map
+  on reconnect, or a short re-fetch after subscribing, closes that gap.
+- Outbox rows and stream entries are only trimmed (the stream keeps about 10,000); a cleanup job for old
+  published rows is future work.

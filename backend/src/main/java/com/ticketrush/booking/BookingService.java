@@ -12,6 +12,7 @@ import com.ticketrush.payment.PaymentStatus;
 import com.ticketrush.payment.PaymentSummary;
 import com.ticketrush.seat.SeatHoldService;
 import com.ticketrush.seat.SeatInfo;
+import com.ticketrush.seat.SeatUpdatePublisher;
 import com.ticketrush.seat.SeatService;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -37,11 +38,13 @@ public class BookingService {
     private final BookingWriter bookingWriter;
     private final BookingRepository bookingRepository;
     private final BookingSeatRepository bookingSeatRepository;
+    private final SeatUpdatePublisher seatUpdatePublisher;
 
     public BookingService(EventService eventService, SeatHoldService seatHoldService, SeatService seatService,
                           PaymentService paymentService, IdempotencyService idempotencyService,
                           BookingWriter bookingWriter, BookingRepository bookingRepository,
-                          BookingSeatRepository bookingSeatRepository) {
+                          BookingSeatRepository bookingSeatRepository, SeatUpdatePublisher seatUpdatePublisher) {
+        this.seatUpdatePublisher = seatUpdatePublisher;
         this.eventService = eventService;
         this.seatHoldService = seatHoldService;
         this.seatService = seatService;
@@ -100,6 +103,7 @@ public class BookingService {
         try {
             BookingResponse booking = bookingWriter.book(userId, request.eventId(), request.seatIds(), payment.id());
             seatHoldService.releaseAll(userId, request.eventId(), request.seatIds());
+            seatUpdatePublisher.booked(request.eventId(), request.seatIds());
             log.info("Booking confirmed bookingId={} userId={} paymentId={} seats={}",
                     booking.id(), userId, payment.id(), request.seatIds().size());
             return booking;

@@ -50,8 +50,44 @@ sequenceDiagram
 Redis decides who may *try* to book; PostgreSQL decides who *did*. A wrong or empty Redis can cause an
 unfair ordering at worst, never a double booking.
 
+## Notifications: transactional outbox -> Redis Streams
+
+```mermaid
+flowchart LR
+    B[Booking transaction] -->|same transaction| O[(outbox table)]
+    O -->|poll, FOR UPDATE SKIP LOCKED| P[Outbox publisher]
+    P -->|XADD| S[(stream:booking-events)]
+    S -->|XREADGROUP, group notifications| C[Notification consumer]
+    C -->|dedupe key per outbox id| N[Log notification]
+    C -.->|after max deliveries| D[(stream:booking-events:dlq)]
+```
+
+The booking row and its `BOOKING_CONFIRMED` outbox row commit together or not at all, so an event can
+never be lost (booking saved, event not) or invented (event sent, booking rolled back). A scheduled
+publisher moves unpublished rows to a Redis Stream and marks them published. A consumer group reads
+the stream and sends the notification (a log line for now), acknowledging a message only after it has
+been handled. Delivery is at-least-once, so the consumer ignores an outbox id it has already sent.
+A message that keeps failing is moved to a dead-letter stream instead of blocking the rest.
+
+## Live seat map (WebSocket / STOMP)
+
+```mermaid
+sequenceDiagram
+    participant W as Browser
+    participant API as Spring Boot API
+    W->>API: connect ws://host/ws (no login needed)
+    W->>API: SUBSCRIBE /topic/events/{id}/seats
+    Note over W,API: any other destination, or any client SEND, closes the connection
+    API-->>W: {seatId, status: HELD, expiresAt} on hold
+    API-->>W: {seatId, status: AVAILABLE} on release
+    API-->>W: {seatId, status: BOOKED} after a booking commits
+```
+
+The seat map is public data and read-only for clients. Only the server publishes, and only after the
+action has actually happened (bookings are broadcast after commit). Broadcasting is best effort: a
+failure is logged and never fails a hold or a booking. A hold that simply expires is not broadcast;
+clients use the `expiresAt` from the HELD message to free the seat on their own clock.
+
 ## Planned
 
-- Transactional outbox published to Redis Streams
 - Waiting room and per-user rate limiting
-- Live seat map over WebSocket (STOMP)

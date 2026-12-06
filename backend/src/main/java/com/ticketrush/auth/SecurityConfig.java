@@ -31,6 +31,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/events/**").permitAll()
                         .requestMatchers("/actuator/health/**", "/error").permitAll()
+                        // WebSocket handshake: browsers cannot send an Authorization header, and the seat map is public.
+                        // Read-only access is enforced on the STOMP channel itself (see WebSocketConfig).
+                        .requestMatchers("/ws/**").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth
                         .jwt(Customizer.withDefaults())

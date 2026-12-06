@@ -1,6 +1,11 @@
 spring:
   application:
     name: ticketrush
+  task:
+    scheduling:
+      # One thread for the messaging ticker, one for WebSocket heartbeats.
+      pool:
+        size: 2
   config:
     # Loads ../.env when run from backend/. Real environment variables take precedence.
     import: optional:file:../.env[.properties]
@@ -41,6 +46,17 @@ app:
     # A request still IN_PROGRESS after this long is assumed to have crashed and may be taken over.
     # Must be comfortably longer than the payment timeout.
     in-progress-timeout: 60s
+  messaging:
+    # Turns the background pollers (outbox publisher, notification consumer) on or off.
+    scheduling-enabled: ${MESSAGING_ENABLED:true}
+    poll-interval: 500ms
+    # Rows the outbox publisher moves to Redis per batch.
+    batch-size: 50
+    # A delivered-but-unacknowledged message is retried after this long, and dead-lettered after max-deliveries.
+    retry-after: 30s
+    max-deliveries: 5
+  websocket:
+    allowed-origins: ${WEBSOCKET_ALLOWED_ORIGINS:http://localhost:5173}
   seed:
     enabled: ${SEED_ENABLED:false}
 

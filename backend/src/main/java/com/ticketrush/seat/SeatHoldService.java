@@ -20,10 +20,12 @@ public class SeatHoldService {
     private final SeatRepository seatRepository;
     private final SeatHoldRepository holds;
     private final HoldProperties properties;
+    private final SeatUpdatePublisher updates;
     private final Clock clock;
 
     public SeatHoldService(SeatRepository seatRepository, SeatHoldRepository holds,
-                           HoldProperties properties, Clock clock) {
+                           HoldProperties properties, SeatUpdatePublisher updates, Clock clock) {
+        this.updates = updates;
         this.seatRepository = seatRepository;
         this.holds = holds;
         this.properties = properties;
@@ -40,7 +42,9 @@ public class SeatHoldService {
         for (int attempt = 0; attempt < 2; attempt++) {
             if (holds.tryAcquire(eventId, seatId, userId)) {
                 log.info("Seat held eventId={} seatId={} userId={}", eventId, seatId, userId);
-                return new HoldResponse(eventId, seatId, Instant.now(clock).plus(properties.ttl()));
+                Instant expiresAt = Instant.now(clock).plus(properties.ttl());
+                updates.held(eventId, seatId, expiresAt);
+                return new HoldResponse(eventId, seatId, expiresAt);
             }
             Optional<Long> holder = holds.findHolder(eventId, seatId);
             if (holder.isPresent()) {
@@ -59,6 +63,7 @@ public class SeatHoldService {
     public void release(Long userId, Long eventId, Long seatId) {
         if (holds.releaseIfOwner(eventId, seatId, userId)) {
             log.info("Seat released eventId={} seatId={} userId={}", eventId, seatId, userId);
+            updates.released(eventId, seatId);
             return;
         }
         // Not ours. If nobody holds it the outcome is what the caller wanted anyway; if someone else does, say so.

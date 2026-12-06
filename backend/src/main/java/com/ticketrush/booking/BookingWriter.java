@@ -1,6 +1,8 @@
 package com.ticketrush.booking;
 
 import com.ticketrush.common.ConflictException;
+import com.ticketrush.notification.BookingConfirmedPayload;
+import com.ticketrush.notification.OutboxService;
 import com.ticketrush.seat.SeatInfo;
 import com.ticketrush.seat.SeatService;
 import java.time.Clock;
@@ -32,11 +34,13 @@ public class BookingWriter {
     private final SeatService seatService;
     private final BookingRepository bookingRepository;
     private final BookingSeatRepository bookingSeatRepository;
+    private final OutboxService outboxService;
     private final Clock clock;
 
     public BookingWriter(TransactionTemplate transactionTemplate, SeatService seatService,
                          BookingRepository bookingRepository, BookingSeatRepository bookingSeatRepository,
-                         Clock clock) {
+                         OutboxService outboxService, Clock clock) {
+        this.outboxService = outboxService;
         this.transactionTemplate = transactionTemplate;
         this.seatService = seatService;
         this.bookingRepository = bookingRepository;
@@ -59,6 +63,10 @@ public class BookingWriter {
                         .map(s -> new BookingSeat(booking.getId(), eventId, s.seatId(), s.priceCents()))
                         .toList();
                 bookingSeatRepository.saveAllAndFlush(rows);
+                // Same transaction as the booking: the "booking confirmed" event exists if and only if the booking does.
+                outboxService.record(OutboxService.BOOKING, booking.getId(), OutboxService.BOOKING_CONFIRMED,
+                        new BookingConfirmedPayload(booking.getId(), userId, eventId, paymentId,
+                                seats.stream().map(SeatInfo::seatId).toList(), total));
                 return BookingResponse.of(booking,
                         seats.stream().map(s -> BookingResponse.item(s, s.priceCents())).toList());
             });

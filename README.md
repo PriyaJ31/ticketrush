@@ -75,6 +75,23 @@ purchase and reuse it for every retry of that purchase. Sending the same key aga
 | `DELETE /api/events/{id}/seats/{seatId}/hold` | token | Release your hold |
 | `POST /api/bookings` | token + `Idempotency-Key` | Pay for and confirm a booking for seats you hold (max 6) |
 | `GET /api/bookings` | token | Your bookings |
+| `WS /ws` | public, read-only | STOMP: subscribe to `/topic/events/{id}/seats` |
+
+## Live seat map and notifications
+
+Watch seat changes as they happen (needs Node 22+; no login needed). Run it from the project root, the folder that contains `docs/`:
+
+```bash
+node docs/examples/watch-seats.mjs 1
+```
+
+Hold and book a seat from another terminal and the watcher prints `HELD`, then `BOOKED`. A browser connects to
+`ws://localhost:8080/ws` with STOMP and subscribes to `/topic/events/{id}/seats`; the connection is read-only.
+
+Each confirmed booking also writes an outbox row in the same database transaction. A background worker moves it
+to a Redis Stream and a consumer group logs a notification, so the app log shows a line like
+`NOTIFICATION to=m***@example.com subject="Booking #5 confirmed" ...`. Set `MESSAGING_ENABLED=false` to turn the
+workers off.
 
 Every error uses one JSON shape: `timestamp`, `status`, `error`, `message`, `path`, `fieldErrors`.
 
