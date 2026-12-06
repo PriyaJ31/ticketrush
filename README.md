@@ -3,7 +3,7 @@
 A high-concurrency ticket booking platform. Design goal: **zero double bookings under heavy
 concurrent load, with idempotent payments.**
 
-> Work in progress. Done so far: project setup, database migrations and health check.
+> Work in progress. Done so far: project setup, JWT authentication, and read APIs for events and seats.
 
 ## Stack
 
@@ -25,6 +25,29 @@ In a second terminal:
 ```bash
 curl http://localhost:8080/actuator/health
 ```
+
+## Try the API
+
+With the app running (set `SEED_ENABLED=true` in `.env` to load three demo events):
+
+```bash
+curl -X POST localhost:8080/api/auth/register -H 'Content-Type: application/json' -d '{"email":"me@example.com","password":"correct-horse-battery","fullName":"Me"}'
+curl -X POST localhost:8080/api/auth/login -H 'Content-Type: application/json' -d '{"email":"me@example.com","password":"correct-horse-battery"}'
+curl localhost:8080/api/events
+curl localhost:8080/api/events/1/seats
+curl localhost:8080/api/auth/me -H 'Authorization: Bearer PASTE_TOKEN_HERE'
+```
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `POST /api/auth/register` | public | Create an account |
+| `POST /api/auth/login` | public | Returns a JWT access token |
+| `GET /api/auth/me` | token | Current user |
+| `GET /api/events` | public | List events |
+| `GET /api/events/{id}` | public | Event details |
+| `GET /api/events/{id}/seats` | public | Seat map |
+
+Every error uses one JSON shape: `timestamp`, `status`, `error`, `message`, `path`, `fieldErrors`.
 
 ## Test
 

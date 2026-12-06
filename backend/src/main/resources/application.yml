@@ -20,6 +20,15 @@ spring:
       port: ${REDIS_PORT:6379}
       timeout: 2s
 
+app:
+  jwt:
+    # Required: no default, so the app refuses to start without a secret. Must be 32+ bytes.
+    secret: ${JWT_SECRET}
+    ttl: ${JWT_TTL_MINUTES:60}m
+    issuer: ticketrush
+  seed:
+    enabled: ${SEED_ENABLED:false}
+
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
