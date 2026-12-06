@@ -11,6 +11,7 @@ import com.ticketrush.TestFixtures.TestUser;
 import com.ticketrush.TestcontainersConfiguration;
 import com.ticketrush.common.ConflictException;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -43,6 +44,7 @@ class BookingConcurrencyTest {
 
     private int httpStatus(String url, TestUser user, String body) throws Exception {
         return mockMvc.perform(post(url).header("Authorization", user.bearer())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andReturn().getResponse().getStatus();
     }
@@ -68,11 +70,12 @@ class BookingConcurrencyTest {
         TestEvent event = fixtures.newEvent(1);
         List<TestUser> users = fixtures.newUsers(CONTENDERS);
         Long seatId = event.seatId(0);
+        List<Long> payments = users.stream().map(u -> fixtures.newPayment(u, 5_000)).toList();
 
         // BookingWriter never consults Redis, so all 120 threads reach the database for the same seat.
         List<Boolean> won = Concurrently.run(CONTENDERS, i -> () -> {
             try {
-                bookingWriter.book(users.get(i).id(), event.id(), List.of(seatId));
+                bookingWriter.book(users.get(i).id(), event.id(), List.of(seatId), payments.get(i));
                 return true;
             } catch (ConflictException e) {
                 return false;
@@ -115,13 +118,14 @@ class BookingConcurrencyTest {
         int seatCount = 10;
         TestEvent event = fixtures.newEvent(seatCount);
         List<TestUser> users = fixtures.newUsers(60);
+        List<Long> payments = users.stream().map(u -> fixtures.newPayment(u, 10_000)).toList();
 
         // User i books the neighbouring pair (i % 9, i % 9 + 1), so adjacent pairs share a seat.
         List<Boolean> won = Concurrently.run(users.size(), i -> () -> {
             int first = i % (seatCount - 1);
             try {
                 bookingWriter.book(users.get(i).id(), event.id(),
-                        List.of(event.seatId(first), event.seatId(first + 1)));
+                        List.of(event.seatId(first), event.seatId(first + 1)), payments.get(i));
                 return true;
             } catch (ConflictException e) {
                 return false;

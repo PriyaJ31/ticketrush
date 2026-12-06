@@ -12,6 +12,7 @@ import com.ticketrush.TestFixtures.TestEvent;
 import com.ticketrush.TestFixtures.TestUser;
 import com.ticketrush.TestcontainersConfiguration;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +48,7 @@ class BookingIntegrationTest {
     private ResultActions book(TestUser user, Long eventId, Long... seatIds) throws Exception {
         String ids = List.of(seatIds).stream().map(String::valueOf).collect(Collectors.joining(","));
         return mockMvc.perform(post("/api/bookings").header("Authorization", user.bearer())
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"eventId\":" + eventId + ",\"seatIds\":[" + ids + "]}"));
     }
@@ -125,10 +127,12 @@ class BookingIntegrationTest {
         TestUser user = fixtures.newUser();
 
         mockMvc.perform(post("/api/bookings").header("Authorization", user.bearer())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"eventId\":" + event.id() + ",\"seatIds\":[]}"))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(post("/api/bookings").header("Authorization", user.bearer())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"seatIds\":[1]}"))
                 .andExpect(status().isBadRequest());

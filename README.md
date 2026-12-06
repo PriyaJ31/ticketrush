@@ -3,7 +3,7 @@
 A high-concurrency ticket booking platform. Design goal: **zero double bookings under heavy
 concurrent load, with idempotent payments.**
 
-> Work in progress. Done so far: project setup, JWT authentication, event and seat APIs, Redis seat holds, and race-safe booking.
+> Work in progress. Done so far: project setup, JWT authentication, event and seat APIs, Redis seat holds, race-safe booking, and idempotent mock payments.
 
 ## Stack
 
@@ -42,8 +42,26 @@ Book a seat (use the token from login, and ids from the events and seats calls):
 
 ```bash
 curl -X POST localhost:8080/api/events/1/seats/5/hold -H 'Authorization: Bearer PASTE_TOKEN_HERE'
-curl -X POST localhost:8080/api/bookings -H 'Authorization: Bearer PASTE_TOKEN_HERE' -H 'Content-Type: application/json' -d '{"eventId":1,"seatIds":[5]}'
+curl -X POST localhost:8080/api/bookings -H 'Authorization: Bearer PASTE_TOKEN_HERE' -H 'Idempotency-Key: PASTE_A_NEW_UUID' -H 'Content-Type: application/json' -d '{"eventId":1,"seatIds":[5],"paymentMethod":"tok_success"}'
 ```
+
+Booking charges the (mock) payment provider and **needs an `Idempotency-Key` header**: generate a new UUID per
+purchase and reuse it for every retry of that purchase. Sending the same key again returns the original result
+(header `Idempotent-Replayed: true`) and never charges twice.
+
+| `paymentMethod` | Mock provider behaviour |
+|---|---|
+| `tok_success` (or omitted, by default) | Charge succeeds |
+| `tok_decline` | Card declined: `402` |
+| `tok_timeout` | Charge goes through but the response is lost: `504`; retry with the same key |
+
+| Booking response | Meaning |
+|---|---|
+| `201` | Booked and paid |
+| `402` | Payment declined (final) |
+| `409` | Seats lost: no hold, or taken while paying (then refunded), or the same key is still in progress |
+| `422` | The same `Idempotency-Key` was reused for a different request |
+| `504` | Payment provider timed out, outcome unknown: retry with the same key |
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
@@ -55,7 +73,7 @@ curl -X POST localhost:8080/api/bookings -H 'Authorization: Bearer PASTE_TOKEN_H
 | `GET /api/events/{id}/seats` | public | Seat map: `AVAILABLE`, `HELD` or `BOOKED` |
 | `POST /api/events/{id}/seats/{seatId}/hold` | token | Hold a seat for 10 minutes |
 | `DELETE /api/events/{id}/seats/{seatId}/hold` | token | Release your hold |
-| `POST /api/bookings` | token | Confirm a booking for seats you hold (max 6) |
+| `POST /api/bookings` | token + `Idempotency-Key` | Pay for and confirm a booking for seats you hold (max 6) |
 | `GET /api/bookings` | token | Your bookings |
 
 Every error uses one JSON shape: `timestamp`, `status`, `error`, `message`, `path`, `fieldErrors`.

@@ -21,6 +21,7 @@ sequenceDiagram
     participant API as Spring Boot API
     participant R as Redis
     participant DB as PostgreSQL
+    participant PSP as Payment provider (mock)
 
     C->>API: POST /seats/{id}/hold
     API->>DB: seat exists and not BOOKED?
@@ -28,15 +29,21 @@ sequenceDiagram
     R-->>API: OK (first) or nil (taken)
     API-->>C: 200 expiresAt, or 409
 
-    C->>API: POST /bookings (seat ids)
+    C->>API: POST /bookings + Idempotency-Key
+    API->>DB: claim key (INSERT ... ON CONFLICT DO NOTHING)
+    Note over API,DB: key already used? replay the stored answer (or 409 in progress, 422 if request differs)
     API->>R: MGET holds: all still mine?
-    R-->>API: holders
+    API->>DB: price the seats (server side)
+    API->>PSP: charge(amount, same key)
+    Note over API,PSP: no DB transaction is open during this call
+    PSP-->>API: SUCCEEDED / DECLINED / timeout (outcome unknown)
     API->>DB: BEGIN
     API->>DB: UPDATE seats SET status=BOOKED WHERE id=? AND version=?
-    API->>DB: INSERT booking, booking_seats (UNIQUE event_id+seat_id)
+    API->>DB: INSERT booking (payment_id), booking_seats (UNIQUE event_id+seat_id)
     API->>DB: COMMIT
-    Note over API,DB: Lost race = 0 rows updated or unique violation, so rollback and 409
+    Note over API,DB: Lost race = 0 rows updated or unique violation: rollback, then refund the payment
     API->>R: release my holds (Lua compare-and-delete)
+    API->>DB: store final answer under the key
     API-->>C: 201 booking
 ```
 
@@ -45,7 +52,6 @@ unfair ordering at worst, never a double booking.
 
 ## Planned
 
-- Mock payments with idempotency keys
 - Transactional outbox published to Redis Streams
 - Waiting room and per-user rate limiting
 - Live seat map over WebSocket (STOMP)

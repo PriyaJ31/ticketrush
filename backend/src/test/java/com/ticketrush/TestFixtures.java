@@ -5,6 +5,8 @@ import com.ticketrush.auth.User;
 import com.ticketrush.auth.UserRepository;
 import com.ticketrush.event.Event;
 import com.ticketrush.event.EventRepository;
+import com.ticketrush.payment.Payment;
+import com.ticketrush.payment.PaymentRepository;
 import com.ticketrush.seat.Seat;
 import com.ticketrush.seat.SeatRepository;
 import java.time.Instant;
@@ -36,10 +38,13 @@ public class TestFixtures {
     private final UserRepository userRepository;
     private final EventRepository eventRepository;
     private final SeatRepository seatRepository;
+    private final PaymentRepository paymentRepository;
     private final JwtService jwtService;
 
     public TestFixtures(UserRepository userRepository, EventRepository eventRepository,
-                        SeatRepository seatRepository, JwtService jwtService) {
+                        SeatRepository seatRepository, PaymentRepository paymentRepository,
+                        JwtService jwtService) {
+        this.paymentRepository = paymentRepository;
         this.userRepository = userRepository;
         this.eventRepository = eventRepository;
         this.seatRepository = seatRepository;
@@ -59,6 +64,13 @@ public class TestFixtures {
             users.add(newUser());
         }
         return users;
+    }
+
+    /** A payment that already SUCCEEDED, for tests that call the database booking step directly. */
+    public Long newPayment(TestUser user, int amountCents) {
+        Payment payment = new Payment(user.id(), UUID.randomUUID().toString(), amountCents, Instant.now());
+        payment.markSucceeded("fixture_ref", Instant.now());
+        return paymentRepository.save(payment).getId();
     }
 
     /** An event with {@code seatCount} seats in row "A", numbered 1..seatCount, all AVAILABLE. */

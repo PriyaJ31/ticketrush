@@ -31,6 +31,10 @@ public class Booking {
     @Column(name = "total_cents", nullable = false)
     private int totalCents;
 
+    /** The payment that funded this booking. Null only for bookings made before payments existed. */
+    @Column(name = "payment_id", updatable = false)
+    private Long paymentId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -38,9 +42,10 @@ public class Booking {
         // required by JPA
     }
 
-    public Booking(Long userId, Long eventId, int totalCents, Instant createdAt) {
+    public Booking(Long userId, Long eventId, Long paymentId, int totalCents, Instant createdAt) {
         this.userId = userId;
         this.eventId = eventId;
+        this.paymentId = paymentId;
         this.status = BookingStatus.CONFIRMED;
         this.totalCents = totalCents;
         this.createdAt = createdAt;
@@ -48,6 +53,10 @@ public class Booking {
 
     public Long getId() {
         return id;
+    }
+
+    public Long getPaymentId() {
+        return paymentId;
     }
 
     public Long getEventId() {

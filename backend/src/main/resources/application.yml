@@ -29,6 +29,18 @@ app:
   holds:
     # How long a seat hold lives in Redis before it expires on its own.
     ttl: ${HOLD_TTL_SECONDS:600}s
+  payment:
+    # How long we wait for the payment provider before giving up.
+    timeout: ${PAYMENT_TIMEOUT_MS:2000}ms
+    mock:
+      # Simulated provider response time.
+      latency: ${PAYMENT_MOCK_LATENCY_MS:100}ms
+      # Outcome when the request names no test token: SUCCESS, DECLINE or TIMEOUT.
+      default-outcome: ${PAYMENT_MOCK_OUTCOME:SUCCESS}
+  idempotency:
+    # A request still IN_PROGRESS after this long is assumed to have crashed and may be taken over.
+    # Must be comfortably longer than the payment timeout.
+    in-progress-timeout: 60s
   seed:
     enabled: ${SEED_ENABLED:false}
 

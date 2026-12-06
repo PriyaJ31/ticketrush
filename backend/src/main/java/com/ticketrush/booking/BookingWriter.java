@@ -44,14 +44,17 @@ public class BookingWriter {
         this.clock = clock;
     }
 
-    /** All-or-nothing: either every seat is booked together with the booking row, or nothing changes. */
-    public BookingResponse book(Long userId, Long eventId, List<Long> seatIds) {
+    /**
+     * All-or-nothing: either every seat is booked together with the booking row (which records the payment
+     * that funded it), or nothing changes.
+     */
+    public BookingResponse book(Long userId, Long eventId, List<Long> seatIds, Long paymentId) {
         try {
             // TransactionTemplate (not @Transactional) so commit-time failures are thrown inside this try block.
             return transactionTemplate.execute(status -> {
                 List<SeatInfo> seats = seatService.markSeatsBooked(eventId, seatIds);
                 int total = seats.stream().mapToInt(SeatInfo::priceCents).sum();
-                Booking booking = bookingRepository.save(new Booking(userId, eventId, total, Instant.now(clock)));
+                Booking booking = bookingRepository.save(new Booking(userId, eventId, paymentId, total, Instant.now(clock)));
                 List<BookingSeat> rows = seats.stream()
                         .map(s -> new BookingSeat(booking.getId(), eventId, s.seatId(), s.priceCents()))
                         .toList();

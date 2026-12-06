@@ -15,4 +15,12 @@ public abstract class ApiException extends RuntimeException {
     public HttpStatus getStatus() {
         return status;
     }
+
+    /**
+     * True if this error is a FINAL answer that may be stored and replayed for the same Idempotency-Key.
+     * False (the default) means the client may retry with the same key and get a fresh attempt.
+     */
+    public boolean isReplayable() {
+        return false;
+    }
 }

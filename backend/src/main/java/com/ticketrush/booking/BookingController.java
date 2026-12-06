@@ -1,16 +1,17 @@
 package com.ticketrush.booking;
 
 import com.ticketrush.auth.CurrentUser;
+import com.ticketrush.payment.IdempotentResult;
 import jakarta.validation.Valid;
 import java.util.List;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -23,10 +24,18 @@ public class BookingController {
         this.bookingService = bookingService;
     }
 
+    /** Idempotent: send a fresh Idempotency-Key per purchase and reuse it for every retry of that purchase. */
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public BookingResponse create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody BookingRequest request) {
-        return bookingService.createBooking(CurrentUser.id(jwt), request);
+    public ResponseEntity<BookingResponse> create(@AuthenticationPrincipal Jwt jwt,
+                                                  @RequestHeader("Idempotency-Key") String idempotencyKey,
+                                                  @Valid @RequestBody BookingRequest request) {
+        IdempotentResult<BookingResponse> result =
+                bookingService.createBooking(CurrentUser.id(jwt), idempotencyKey, request);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(result.status());
+        if (result.replayed()) {
+            response.header("Idempotent-Replayed", "true");
+        }
+        return response.body(result.body());
     }
 
     @GetMapping

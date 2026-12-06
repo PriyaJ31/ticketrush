@@ -48,6 +48,23 @@ public class SeatService {
         return holders.containsKey(seat.getId()) ? SeatAvailability.HELD : SeatAvailability.AVAILABLE;
     }
 
+    /**
+     * Checks that every seat exists for this event and is not already booked, and returns them with prices.
+     * Used before charging, so nobody pays for a seat that is already gone. The booking transaction repeats
+     * this check authoritatively; this one only avoids a pointless charge and refund.
+     */
+    public List<SeatInfo> requireAvailableSeats(Long eventId, List<Long> seatIds) {
+        List<Seat> seats = seatRepository.findAllById(seatIds);
+        if (seats.size() != seatIds.size() || seats.stream().anyMatch(s -> !s.getEventId().equals(eventId))) {
+            throw new NotFoundException("One or more seats do not exist for event " + eventId);
+        }
+        List<Long> booked = seats.stream().filter(s -> s.getStatus() == SeatStatus.BOOKED).map(Seat::getId).toList();
+        if (!booked.isEmpty()) {
+            throw new ConflictException("Seats already booked: " + booked);
+        }
+        return seats.stream().map(SeatInfo::from).sorted(BY_ROW_THEN_NUMBER).toList();
+    }
+
     /** Row, number and current price for the given seats, keyed by seat id. */
     public Map<Long, SeatInfo> describe(Collection<Long> seatIds) {
         return seatRepository.findAllById(seatIds).stream()

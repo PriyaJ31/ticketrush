@@ -80,8 +80,56 @@ a paid booking must not turn into an error.
 ## Known limitations (deliberate for now)
 - A user can hold many seats and block them for ten minutes. A per-user cap or the rate limiter
   (Phase 6) addresses this.
-- No payment yet: confirming a booking is a single step. Phase 4 puts payment between the hold check
-  and the commit, and a hold that expires during payment will need a refund path.
+- Failed refunds are only recorded (`REFUND_FAILED`) and logged. A background reconciliation job would
+  retry them and also catch a payment that succeeded when the server crashed before saving the booking.
+- Idempotency records are never deleted; production would expire them after about 24 hours.
+- The mock provider keeps its state in memory, so a restart forgets past charges.
 - No cancellation. When added, it must delete or archive the `booking_seats` rows so the seat can be
   sold again.
 - Seat-map changes are not pushed to browsers until the WebSocket work in Phase 5.
+
+## Idempotency keys make retries safe
+Networks fail after the work is done, so clients must be able to retry. `POST /api/bookings` requires an
+`Idempotency-Key`. The first request claims the key with `INSERT ... ON CONFLICT DO NOTHING` (the unique
+constraint picks exactly one winner among concurrent requests), runs, and stores its final answer. Repeats get
+that stored answer back without re-running anything. Keys are scoped per user, so one user can neither collide
+with nor read another's. The same key with a different request body is rejected (422), because silently
+returning an old answer for a different request would hide a client bug.
+
+## Only final answers are stored
+Success, a decline, and "seat lost, refunded" will never change, so they are stored and replayed. Validation
+errors, timeouts and crashes are not final: the key is released so a retry gets a fresh attempt. A request stuck
+`IN_PROGRESS` past a timeout is assumed to have crashed and is taken over with a compare-and-swap update, so
+one caller wins it.
+
+## A payment timeout means "unknown", never "failed"
+When the provider does not answer, money may have moved. We save the payment as `TIMED_OUT`, keep the seats held,
+answer 504 and tell the client to retry with the same key. The retry asks the provider again with the same key;
+the provider answers with the original result instead of charging again. The mock models the worst case
+(`tok_timeout`: charged, response lost) so this path is tested, not assumed.
+
+## Defence in depth against double charging and double booking
+Three independent layers: the idempotency record (replays), `UNIQUE (user_id, idempotency_key)` on payments (one
+payment row per key even if the record is lost), and `UNIQUE (payment_id)` on bookings (one payment can never
+fund two bookings). A test deletes the idempotency record after a successful booking and shows the retry still
+returns the same booking and does not refund it.
+
+## No database transaction around the payment call
+A transaction held open during a network call pins a connection for as long as the provider takes, and a slow
+provider would exhaust the pool. Each step is its own short transaction instead, and the booking transaction runs
+only after the charge has returned.
+
+## Paid but the seat is gone: refund, and replay the answer
+The 10-minute hold can expire while a user is paying. The database, not Redis, decides whether the booking
+succeeds; if it loses, the payment is refunded automatically and the user gets a clear 409 (also stored, so a
+retry does not charge again). If the refund call itself fails the payment is marked `REFUND_FAILED`. Other
+failures (for example the database being down) do NOT refund: the payment stays `SUCCEEDED` and a retry with the
+same key completes the booking.
+
+## The server prices the order
+The client sends seat ids, never an amount. The amount is the sum of the seats' prices read by the server, and the
+amount stored on first contact is the one used on every retry.
+
+## Per-user idempotency scope (deliberate small deviation)
+The original brief said `payments (unique idempotency_key)`. The key is unique per user instead
+(`UNIQUE (user_id, idempotency_key)`), so a user can never block or collide with another user's keys.

@@ -1,14 +1,23 @@
 package com.ticketrush.booking;
 
 import com.ticketrush.common.BadRequestException;
+import com.ticketrush.common.ConflictException;
+import com.ticketrush.common.NotFoundException;
 import com.ticketrush.event.EventService;
+import com.ticketrush.payment.IdempotencyService;
+import com.ticketrush.payment.IdempotentResult;
+import com.ticketrush.payment.PaymentDeclinedException;
+import com.ticketrush.payment.PaymentService;
+import com.ticketrush.payment.PaymentStatus;
+import com.ticketrush.payment.PaymentSummary;
 import com.ticketrush.seat.SeatHoldService;
 import com.ticketrush.seat.SeatInfo;
 import com.ticketrush.seat.SeatService;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,45 +32,93 @@ public class BookingService {
     private final EventService eventService;
     private final SeatHoldService seatHoldService;
     private final SeatService seatService;
+    private final PaymentService paymentService;
+    private final IdempotencyService idempotencyService;
     private final BookingWriter bookingWriter;
     private final BookingRepository bookingRepository;
     private final BookingSeatRepository bookingSeatRepository;
 
     public BookingService(EventService eventService, SeatHoldService seatHoldService, SeatService seatService,
+                          PaymentService paymentService, IdempotencyService idempotencyService,
                           BookingWriter bookingWriter, BookingRepository bookingRepository,
                           BookingSeatRepository bookingSeatRepository) {
         this.eventService = eventService;
         this.seatHoldService = seatHoldService;
         this.seatService = seatService;
+        this.paymentService = paymentService;
+        this.idempotencyService = idempotencyService;
         this.bookingWriter = bookingWriter;
         this.bookingRepository = bookingRepository;
         this.bookingSeatRepository = bookingSeatRepository;
     }
 
     /**
-     * Not transactional on purpose: the Redis hold check and release happen outside the database transaction,
-     * which is opened only inside {@link BookingWriter#book} and kept as short as possible.
+     * Pays for and confirms a booking. Safe to retry: repeating the call with the same Idempotency-Key never
+     * charges or books twice. Not transactional: Redis calls and the payment-provider call must not run inside
+     * a database transaction; the only transaction is the short one inside {@link BookingWriter#book}.
      */
-    public BookingResponse createBooking(Long userId, BookingRequest request) {
+    public IdempotentResult<BookingResponse> createBooking(Long userId, String idempotencyKey,
+                                                           BookingRequest request) {
         List<Long> seatIds = request.seatIds();
         if (new HashSet<>(seatIds).size() != seatIds.size()) {
             throw new BadRequestException("seatIds must not contain duplicates");
         }
-        eventService.getEvent(request.eventId()); // 404 if the event does not exist
+        String requestHash = IdempotencyService.hash(request.fingerprint());
+        return idempotencyService.execute(userId, idempotencyKey, requestHash, BookingResponse.class,
+                201, () -> placeBooking(userId, idempotencyKey, request));
+    }
 
-        // Cheap pre-check: you must still hold every seat. The database below remains the final authority.
-        seatHoldService.requireHeldBy(userId, request.eventId(), seatIds);
+    private BookingResponse placeBooking(Long userId, String idempotencyKey, BookingRequest request) {
+        Optional<PaymentSummary> earlier = paymentService.find(userId, idempotencyKey);
+        PaymentSummary payment;
+        if (earlier.isPresent()) {
+            // An earlier attempt already got as far as payment. If it also produced a booking, that is the answer.
+            Optional<Booking> done = bookingRepository.findByPaymentId(earlier.get().id());
+            if (done.isPresent()) {
+                return toResponses(List.of(done.get())).get(0);
+            }
+            // Otherwise resume. The hold check is skipped on purpose: after a provider timeout the hold may have
+            // expired although money moved, and the database (not the hold) decides whether the seats are free.
+            payment = paymentService.charge(userId, idempotencyKey, earlier.get().amountCents(),
+                    request.paymentMethod());
+        } else {
+            eventService.getEvent(request.eventId()); // 404 if the event does not exist
+            seatHoldService.requireHeldBy(userId, request.eventId(), request.seatIds());
+            List<SeatInfo> seats = seatService.requireAvailableSeats(request.eventId(), request.seatIds());
+            int total = seats.stream().mapToInt(SeatInfo::priceCents).sum(); // priced by the server, never the client
+            payment = paymentService.charge(userId, idempotencyKey, total, request.paymentMethod());
+        }
+        return confirm(userId, request, payment);
+    }
 
-        BookingResponse booking = bookingWriter.book(userId, request.eventId(), seatIds);
-        seatHoldService.releaseAll(userId, request.eventId(), seatIds);
-        log.info("Booking confirmed bookingId={} userId={} eventId={} seats={}",
-                booking.id(), userId, request.eventId(), seatIds.size());
-        return booking;
+    private BookingResponse confirm(Long userId, BookingRequest request, PaymentSummary payment) {
+        switch (payment.status()) {
+            case SUCCEEDED -> { }
+            case DECLINED -> throw new PaymentDeclinedException(payment.failureReason());
+            default -> throw new SeatsLostAfterPaymentException(payment.status()); // already refunded earlier
+        }
+        try {
+            BookingResponse booking = bookingWriter.book(userId, request.eventId(), request.seatIds(), payment.id());
+            seatHoldService.releaseAll(userId, request.eventId(), request.seatIds());
+            log.info("Booking confirmed bookingId={} userId={} paymentId={} seats={}",
+                    booking.id(), userId, payment.id(), request.seatIds().size());
+            return booking;
+        } catch (ConflictException | NotFoundException e) {
+            // Paid, but the seats are no longer ours (for example our hold expired while paying and someone
+            // else booked them). Give the money back. Other failures (database down...) are NOT refunded here:
+            // the payment stays SUCCEEDED and a retry with the same key completes the booking.
+            PaymentStatus refund = paymentService.refund(payment.id());
+            log.warn("Seats lost after payment userId={} paymentId={} refund={}", userId, payment.id(), refund);
+            throw new SeatsLostAfterPaymentException(refund);
+        }
     }
 
     @Transactional(readOnly = true)
     public List<BookingResponse> listMine(Long userId) {
-        List<Booking> bookings = bookingRepository.findByUserIdOrderByCreatedAtDesc(userId);
+        return toResponses(bookingRepository.findByUserIdOrderByCreatedAtDesc(userId));
+    }
+
+    private List<BookingResponse> toResponses(List<Booking> bookings) {
         if (bookings.isEmpty()) {
             return List.of();
         }
@@ -69,11 +126,10 @@ public class BookingService {
         Map<Long, SeatInfo> seatInfo = seatService.describe(rows.stream().map(BookingSeat::getSeatId).toList());
         Map<Long, List<BookingSeat>> rowsByBooking = rows.stream()
                 .collect(Collectors.groupingBy(BookingSeat::getBookingId));
-
         return bookings.stream()
                 .map(b -> BookingResponse.of(b, rowsByBooking.getOrDefault(b.getId(), List.of()).stream()
                         .map(r -> BookingResponse.item(seatInfo.get(r.getSeatId()), r.getPriceCents()))
-                        .sorted(java.util.Comparator.comparing(BookingResponse.Item::row)
+                        .sorted(Comparator.comparing(BookingResponse.Item::row)
                                 .thenComparingInt(BookingResponse.Item::number))
                         .toList()))
                 .toList();
