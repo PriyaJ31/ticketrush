@@ -1,5 +1,6 @@
 package com.ticketrush.booking;
 
+import com.ticketrush.common.AppMetrics;
 import com.ticketrush.common.BadRequestException;
 import com.ticketrush.common.ConflictException;
 import com.ticketrush.common.NotFoundException;
@@ -39,11 +40,14 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final BookingSeatRepository bookingSeatRepository;
     private final SeatUpdatePublisher seatUpdatePublisher;
+    private final AppMetrics metrics;
 
     public BookingService(EventService eventService, SeatHoldService seatHoldService, SeatService seatService,
                           PaymentService paymentService, IdempotencyService idempotencyService,
                           BookingWriter bookingWriter, BookingRepository bookingRepository,
-                          BookingSeatRepository bookingSeatRepository, SeatUpdatePublisher seatUpdatePublisher) {
+                          BookingSeatRepository bookingSeatRepository, SeatUpdatePublisher seatUpdatePublisher,
+                          AppMetrics metrics) {
+        this.metrics = metrics;
         this.seatUpdatePublisher = seatUpdatePublisher;
         this.eventService = eventService;
         this.seatHoldService = seatHoldService;
@@ -67,8 +71,12 @@ public class BookingService {
             throw new BadRequestException("seatIds must not contain duplicates");
         }
         String requestHash = IdempotencyService.hash(request.fingerprint());
-        return idempotencyService.execute(userId, idempotencyKey, requestHash, BookingResponse.class,
-                201, () -> placeBooking(userId, idempotencyKey, request));
+        IdempotentResult<BookingResponse> result = idempotencyService.execute(userId, idempotencyKey, requestHash,
+                BookingResponse.class, 201, () -> placeBooking(userId, idempotencyKey, request));
+        if (result.replayed()) {
+            metrics.booking(AppMetrics.Booking.REPLAYED);
+        }
+        return result;
     }
 
     private BookingResponse placeBooking(Long userId, String idempotencyKey, BookingRequest request) {
@@ -104,6 +112,7 @@ public class BookingService {
             BookingResponse booking = bookingWriter.book(userId, request.eventId(), request.seatIds(), payment.id());
             seatHoldService.releaseAll(userId, request.eventId(), request.seatIds());
             seatUpdatePublisher.booked(request.eventId(), request.seatIds());
+            metrics.booking(AppMetrics.Booking.CONFIRMED);
             log.info("Booking confirmed bookingId={} userId={} paymentId={} seats={}",
                     booking.id(), userId, payment.id(), request.seatIds().size());
             return booking;
@@ -112,6 +121,7 @@ public class BookingService {
             // else booked them). Give the money back. Other failures (database down...) are NOT refunded here:
             // the payment stays SUCCEEDED and a retry with the same key completes the booking.
             PaymentStatus refund = paymentService.refund(payment.id());
+            metrics.booking(AppMetrics.Booking.LOST_AFTER_PAYMENT);
             log.warn("Seats lost after payment userId={} paymentId={} refund={}", userId, payment.id(), refund);
             throw new SeatsLostAfterPaymentException(refund);
         }

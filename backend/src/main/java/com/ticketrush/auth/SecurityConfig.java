@@ -32,7 +32,7 @@ public class SecurityConfig {
                         // Must come before the public rule below: a queue place belongs to a user.
                         .requestMatchers("/api/events/*/waiting-room").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/events/**").permitAll()
-                        .requestMatchers("/actuator/health/**", "/error").permitAll()
+                        .requestMatchers("/actuator/health/**", "/actuator/prometheus", "/error").permitAll()
                         // WebSocket handshake: browsers cannot send an Authorization header, and the seat map is public.
                         // Read-only access is enforced on the STOMP channel itself (see WebSocketConfig).
                         .requestMatchers("/ws/**").permitAll()

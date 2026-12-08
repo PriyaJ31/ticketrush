@@ -1,0 +1,4 @@
+# The configuration is copied into the image, so Docker never needs access to this folder while running.
+# After changing it: docker compose ... --profile monitoring up -d --build
+FROM prom/prometheus:v3.16.0
+COPY prometheus.yml /etc/prometheus/prometheus.yml

@@ -1,5 +1,6 @@
 package com.ticketrush.notification;
 
+import com.ticketrush.common.AppMetrics;
 import com.ticketrush.auth.AuthService;
 import com.ticketrush.auth.UserResponse;
 import com.ticketrush.event.EventService;
@@ -54,21 +55,23 @@ public class NotificationConsumer {
     private final SeatService seatService;
     private final JsonMapper jsonMapper;
     private final MessagingProperties properties;
+    private final AppMetrics metrics;
     private final String consumerName;
     private volatile boolean groupReady;
 
     @Autowired
     public NotificationConsumer(StringRedisTemplate redis, NotificationSender sender, AuthService authService,
                                 EventService eventService, SeatService seatService, JsonMapper jsonMapper,
-                                MessagingProperties properties) {
-        this(redis, sender, authService, eventService, seatService, jsonMapper, properties,
+                                MessagingProperties properties, AppMetrics metrics) {
+        this(redis, sender, authService, eventService, seatService, jsonMapper, properties, metrics,
                 "notifier-" + UUID.randomUUID());
     }
 
     /** Lets tests run several named consumers in one group. */
     NotificationConsumer(StringRedisTemplate redis, NotificationSender sender, AuthService authService,
                          EventService eventService, SeatService seatService, JsonMapper jsonMapper,
-                         MessagingProperties properties, String consumerName) {
+                         MessagingProperties properties, AppMetrics metrics, String consumerName) {
+        this.metrics = metrics;
         this.redis = redis;
         this.sender = sender;
         this.authService = authService;
@@ -158,9 +161,11 @@ public class NotificationConsumer {
             sender.send(compose(payload));
             redis.opsForValue().set(dedupeKey, "sent", SENT_MEMORY);
             acknowledge(record);
+            metrics.notification(AppMetrics.Notification.SENT);
             return true;
         } catch (RuntimeException e) {
             redis.delete(dedupeKey); // release the claim so the retry can run
+            metrics.notification(AppMetrics.Notification.FAILED);
             log.warn("Notification failed for outboxId={}; it will be retried", fields.get("outboxId"), e);
             return false;
         }
@@ -191,6 +196,7 @@ public class NotificationConsumer {
         }
         redis.opsForStream().acknowledge(BookingEventsStream.STREAM, BookingEventsStream.CONSUMER_GROUP,
                 message.getId());
+        metrics.notification(AppMetrics.Notification.DEAD_LETTERED);
         log.error("Message {} dead-lettered after {} deliveries", message.getIdAsString(),
                 message.getTotalDeliveryCount());
     }

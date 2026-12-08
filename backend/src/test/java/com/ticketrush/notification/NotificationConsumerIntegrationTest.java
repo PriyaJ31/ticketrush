@@ -33,6 +33,8 @@ import tools.jackson.databind.json.JsonMapper;
 class NotificationConsumerIntegrationTest {
 
     @Autowired
+    private com.ticketrush.common.AppMetrics metrics;
+    @Autowired
     private TestFixtures fixtures;
     @Autowired
     private BookingWriter bookingWriter;
@@ -173,9 +175,9 @@ class NotificationConsumerIntegrationTest {
                         List.of(event.seatId(0)), 5_000))));
         publisher.publishPending();
         NotificationConsumer first = new NotificationConsumer(redis, sender, authService, eventService,
-                seatService, jsonMapper, properties, "consumer-1");
+                seatService, jsonMapper, properties, metrics, "consumer-1");
         NotificationConsumer second = new NotificationConsumer(redis, sender, authService, eventService,
-                seatService, jsonMapper, properties, "consumer-2");
+                seatService, jsonMapper, properties, metrics, "consumer-2");
 
         Concurrently.run(2, i -> () -> {
             NotificationConsumer mine = i == 0 ? first : second;

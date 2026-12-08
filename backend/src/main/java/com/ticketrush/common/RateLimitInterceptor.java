@@ -20,8 +20,11 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     private final RateLimiter rateLimiter;
 
-    public RateLimitInterceptor(RateLimiter rateLimiter) {
+    private final AppMetrics metrics;
+
+    public RateLimitInterceptor(RateLimiter rateLimiter, AppMetrics metrics) {
         this.rateLimiter = rateLimiter;
+        this.metrics = metrics;
     }
 
     @Override
@@ -31,6 +34,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             // The token subject is the user id.
             RateLimiter.Decision decision = rateLimiter.tryConsume(authentication.getName());
             if (!decision.allowed()) {
+                metrics.rateLimited();
                 log.debug("Rate limited userId={} path={}", authentication.getName(), request.getRequestURI());
                 throw new TooManyRequestsException(decision.retryAfter());
             }

@@ -1,0 +1,5 @@
+# Data source and dashboard are copied into the image, so Docker never needs access to this folder while running.
+# After changing them: docker compose ... --profile monitoring up -d --build
+FROM grafana/grafana:13.3.2
+COPY grafana/provisioning /etc/grafana/provisioning
+COPY grafana/dashboards /etc/grafana/dashboards

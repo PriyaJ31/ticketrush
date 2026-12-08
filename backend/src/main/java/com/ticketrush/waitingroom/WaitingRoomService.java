@@ -1,5 +1,6 @@
 package com.ticketrush.waitingroom;
 
+import com.ticketrush.common.AppMetrics;
 import com.ticketrush.event.EventService;
 import java.time.Clock;
 import java.time.Instant;
@@ -16,10 +17,12 @@ public class WaitingRoomService {
     private final WaitingRoomRepository repository;
     private final WaitingRoomProperties properties;
     private final EventService eventService;
+    private final AppMetrics metrics;
     private final Clock clock;
 
     public WaitingRoomService(WaitingRoomRepository repository, WaitingRoomProperties properties,
-                              EventService eventService, Clock clock) {
+                              EventService eventService, AppMetrics metrics, Clock clock) {
+        this.metrics = metrics;
         this.repository = repository;
         this.properties = properties;
         this.eventService = eventService;
@@ -62,6 +65,7 @@ public class WaitingRoomService {
         long admitted = repository.admitNext(eventId, properties.admitBatch(), properties.admitInterval(),
                 properties.admissionTtl());
         if (admitted > 0) {
+            metrics.admitted(admitted);
             log.info("Admitted {} users from the waiting room eventId={}", admitted, eventId);
         }
         return admitted;

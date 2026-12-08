@@ -17,3 +17,7 @@ dist/
 *.iml
 .vscode/
 .DS_Store
+
+# Load test output (the token file holds real access tokens)
+loadtest/.tokens.json
+loadtest/results/

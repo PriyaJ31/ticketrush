@@ -29,5 +29,61 @@ services:
       timeout: 3s
       retries: 10
 
+  # No service mounts a folder from the host: configuration is copied into images or containers instead.
+
+  # Optional: docker compose ... --profile monitoring up -d --build
+  prometheus:
+    build:
+      context: .
+      dockerfile: Dockerfile.prometheus
+    image: ticketrush-prometheus:local
+    profiles: [monitoring]
+    volumes:
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      # The API runs on the host. Docker Desktop provides this name already; Linux needs this line.
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    build:
+      context: .
+      dockerfile: Dockerfile.grafana
+    image: ticketrush-grafana:local
+    profiles: [monitoring]
+    environment:
+      # Local viewing only: no accounts and no password. The dashboard is defined in files in this folder.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/ticketrush.json
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+
+  # Load generator. loadtest/run.sh creates it, copies the script and tokens in, runs it and removes it.
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [loadtest]
+    command: ["run", "--quiet", "/home/k6/booking-rush.js"]
+    environment:
+      EVENT_ID: ${EVENT_ID:-}
+      USERS: ${USERS:-5000}
+      VUS: ${VUS:-}
+      THINK_SECONDS: ${THINK_SECONDS:-1}
+      HOLD_ATTEMPTS: ${HOLD_ATTEMPTS:-5}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
 volumes:
   postgres-data:
+  prometheus-data:

@@ -1,5 +1,6 @@
 package com.ticketrush.seat;
 
+import com.ticketrush.common.AppMetrics;
 import com.ticketrush.common.ConflictException;
 import com.ticketrush.common.NotFoundException;
 import com.ticketrush.waitingroom.WaitingRoomService;
@@ -23,11 +24,13 @@ public class SeatHoldService {
     private final HoldProperties properties;
     private final SeatUpdatePublisher updates;
     private final WaitingRoomService waitingRoom;
+    private final AppMetrics metrics;
     private final Clock clock;
 
     public SeatHoldService(SeatRepository seatRepository, SeatHoldRepository holds,
                            HoldProperties properties, SeatUpdatePublisher updates,
-                           WaitingRoomService waitingRoom, Clock clock) {
+                           WaitingRoomService waitingRoom, AppMetrics metrics, Clock clock) {
+        this.metrics = metrics;
         this.waitingRoom = waitingRoom;
         this.updates = updates;
         this.seatRepository = seatRepository;
@@ -47,6 +50,7 @@ public class SeatHoldService {
         // Two attempts: the second covers a hold that expired between our failed SET and our GET.
         for (int attempt = 0; attempt < 2; attempt++) {
             if (holds.tryAcquire(eventId, seatId, userId)) {
+                metrics.hold(AppMetrics.Hold.ACQUIRED);
                 log.info("Seat held eventId={} seatId={} userId={}", eventId, seatId, userId);
                 Instant expiresAt = Instant.now(clock).plus(properties.ttl());
                 updates.held(eventId, seatId, expiresAt);
@@ -59,6 +63,7 @@ public class SeatHoldService {
                     return new HoldResponse(eventId, seatId,
                             Instant.now(clock).plus(holds.remainingTtl(eventId, seatId)));
                 }
+                metrics.hold(AppMetrics.Hold.DENIED);
                 log.info("Seat hold denied eventId={} seatId={} userId={}", eventId, seatId, userId);
                 throw new ConflictException("Seat is currently held by another user");
             }

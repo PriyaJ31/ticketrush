@@ -132,6 +132,30 @@ Open http://localhost:5173 (use `localhost`, not `127.0.0.1`: the live seat map 
 account, pick an event, click seats to hold them and pay. The "Test card" menu lets you try a decline or a provider
 timeout. Open a second browser window to watch seats change live.
 
+## Monitoring
+
+Prometheus and Grafana are optional. With the backend running:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml --profile monitoring up -d --build
+```
+
+Open the dashboard at http://localhost:3000 (no login) and Prometheus at http://localhost:9090. Use `--build`
+again after editing anything under `infra/`, because the settings are copied into the images. No container mounts a
+folder from your machine.
+
+## Load test
+
+With the backend running, from the project root (needs Docker and Node):
+
+```bash
+./loadtest/run.sh
+```
+
+It creates 5000 test users (takes a minute), a new 500-seat event, runs k6, then checks the database and fails if
+anything is inconsistent. For a quick run: `USERS=100 VUS=50 ./loadtest/run.sh`. Results from this project are in
+[docs/benchmarks.md](docs/benchmarks.md). The test leaves its events and users in your database.
+
 ## Test
 
 Docker must be running for the backend tests.
@@ -164,6 +188,6 @@ docker compose --env-file .env -f infra/docker-compose.yml down -v
 |---|---|
 | `backend/` | Spring Boot API, packaged by feature |
 | `frontend/` | React + TypeScript web app |
-| `loadtest/` | k6 load tests (planned) |
+| `loadtest/` | k6 load test and database consistency checks |
 | `infra/` | Docker Compose and monitoring config |
-| `docs/` | [Architecture](docs/architecture.md) and [design decisions](docs/design-decisions.md) |
+| `docs/` | [Architecture](docs/architecture.md) and [design decisions](docs/design-decisions.md), [benchmarks](docs/benchmarks.md) |

@@ -10,7 +10,10 @@ public class RateLimitConfig implements WebMvcConfigurer {
     private final RateLimiter rateLimiter;
     private final RateLimitProperties properties;
 
-    public RateLimitConfig(RateLimiter rateLimiter, RateLimitProperties properties) {
+    private final AppMetrics metrics;
+
+    public RateLimitConfig(RateLimiter rateLimiter, RateLimitProperties properties, AppMetrics metrics) {
+        this.metrics = metrics;
         this.rateLimiter = rateLimiter;
         this.properties = properties;
     }
@@ -18,7 +21,7 @@ public class RateLimitConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         if (properties.enabled()) {
-            registry.addInterceptor(new RateLimitInterceptor(rateLimiter)).addPathPatterns("/api/**");
+            registry.addInterceptor(new RateLimitInterceptor(rateLimiter, metrics)).addPathPatterns("/api/**");
         }
     }
 }

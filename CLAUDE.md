@@ -76,3 +76,6 @@ Each table is added by a migration in the phase that first uses it.
 - Health: `curl http://localhost:8080/actuator/health`
 - Run frontend: `cd frontend && npm run dev` (http://localhost:5173)
 - Test frontend: `cd frontend && npm test && npm run build`
+- Monitoring: `docker compose --env-file .env -f infra/docker-compose.yml --profile monitoring up -d --build`
+- Load test (API running): `./loadtest/run.sh`
+- No bind mounts of host folders into containers: Docker Desktop has no access to them.

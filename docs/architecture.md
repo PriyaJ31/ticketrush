@@ -114,3 +114,17 @@ React, TypeScript, Vite and Tailwind. In development the Vite server forwards `/
 the browser sees a single origin. The logic that matters is kept out of the components in `src/lib`, where it is
 unit tested: merging seat snapshots with live updates, and deciding when an `Idempotency-Key` may be thrown away.
 
+## Observability and load testing
+
+```mermaid
+flowchart LR
+    API[Spring Boot API] -->|/actuator/prometheus| P[Prometheus]
+    P --> G[Grafana dashboard]
+    K[k6 load test] --> API
+    V[verify.sql] --> PG[(PostgreSQL)]
+```
+
+Micrometer exposes standard metrics (requests, latency, JVM, connection pool, web threads) and business ones:
+holds, bookings, payments, notifications, rate limiting, queue size and outbox backlog. The load test is judged by
+the database afterwards, not only by HTTP responses. Results are in [benchmarks.md](benchmarks.md).
+

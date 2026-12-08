@@ -102,6 +102,13 @@ public class WaitingRoomRepository {
         return admitted == null ? 0 : admitted;
     }
 
+    long totalQueued() {
+        return eventsWithQueues().stream()
+                .map(eventId -> redis.opsForZSet().zCard(prefix(eventId) + "queue"))
+                .mapToLong(size -> size == null ? 0 : size)
+                .sum();
+    }
+
     Set<Long> eventsWithQueues() {
         Set<String> ids = redis.opsForSet().members(EVENTS_KEY);
         return ids == null ? Set.of() : ids.stream().map(Long::valueOf).collect(Collectors.toSet());

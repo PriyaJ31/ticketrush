@@ -1,5 +1,6 @@
 package com.ticketrush.payment;
 
+import com.ticketrush.common.AppMetrics;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
@@ -20,9 +21,12 @@ public class PaymentService {
 
     private final PaymentRepository paymentRepository;
     private final PaymentGateway gateway;
+    private final AppMetrics metrics;
     private final Clock clock;
 
-    public PaymentService(PaymentRepository paymentRepository, PaymentGateway gateway, Clock clock) {
+    public PaymentService(PaymentRepository paymentRepository, PaymentGateway gateway, AppMetrics metrics,
+                          Clock clock) {
+        this.metrics = metrics;
         this.paymentRepository = paymentRepository;
         this.gateway = gateway;
         this.clock = clock;
@@ -57,10 +61,13 @@ public class PaymentService {
         } catch (PaymentGatewayTimeoutException e) {
             payment.markTimedOut(Instant.now(clock));
             paymentRepository.save(payment);
+            metrics.payment(AppMetrics.Payment.TIMED_OUT);
             log.warn("Payment provider timed out paymentId={}; outcome unknown", payment.getId());
             throw new PaymentTimeoutException();
         }
         paymentRepository.save(payment);
+        metrics.payment(payment.getStatus() == PaymentStatus.SUCCEEDED
+                ? AppMetrics.Payment.SUCCEEDED : AppMetrics.Payment.DECLINED);
         log.info("Payment {} paymentId={} userId={}", payment.getStatus(), payment.getId(), userId);
         return PaymentSummary.from(payment);
     }
@@ -80,9 +87,11 @@ public class PaymentService {
         try {
             gateway.refund(payment.getProviderReference());
             payment.markRefunded(Instant.now(clock));
+            metrics.payment(AppMetrics.Payment.REFUNDED);
             log.info("Payment refunded paymentId={}", paymentId);
         } catch (RuntimeException e) {
             payment.markRefundFailed(Instant.now(clock));
+            metrics.payment(AppMetrics.Payment.REFUND_FAILED);
             log.error("REFUND FAILED paymentId={}: needs manual follow-up", paymentId, e);
         }
         return paymentRepository.save(payment).getStatus();

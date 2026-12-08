@@ -247,3 +247,28 @@ query library for caching and retries.
   reload corrects it.
 - Only development serving is set up; there is no production web server for the built files yet.
 
+## Business metrics, not only technical ones
+Request rates say the server is busy, not whether tickets are being sold correctly. Counters for lost-after-payment
+bookings, failed refunds and dead-lettered notifications, and a gauge for the outbox backlog, are the ones an
+operator would alert on. There are no alert rules yet.
+
+## The load test is judged by the database
+HTTP success rates cannot show a double booking or a charge without a ticket, so `verify.sql` checks ten facts
+about the data after each run. The checker itself was tested by planting corrupt rows in a rolled-back transaction.
+
+## Users are created before the measured test
+Registering 5000 users hashes 10,000 passwords with BCrypt, which would dominate the results. A Node script does it
+first and hands k6 the tokens.
+
+## Containers get copies of files, not folder mounts
+Prometheus and Grafana settings are built into small images, and the load test copies its script into the k6
+container. Docker therefore needs no access to folders on the developer's machine (macOS protects Documents).
+Trade-off: a settings change needs `--build`.
+
+## Known limitations of the monitoring and load test
+- `/actuator/prometheus` needs no login so Prometheus can read it. It reveals internals, and the API listens on all
+  network interfaces, so a real deployment would move it to a private management port.
+- Grafana allows anonymous read access and listens on localhost only.
+- The load generator shares the machine with the system under test, so latency figures are pessimistic.
+- Each user buys at most one seat, and the waiting room is off during the load test.
+
