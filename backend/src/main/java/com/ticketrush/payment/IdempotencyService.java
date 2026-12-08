@@ -1,7 +1,7 @@
 package com.ticketrush.payment;
 
 import com.ticketrush.common.BadRequestException;
-import com.ticketrush.common.ConflictException;
+import com.ticketrush.common.RequestInProgressException;
 import com.ticketrush.common.ReplayedErrorException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -84,10 +84,10 @@ public class IdempotencyService {
                 log.warn("Taking over abandoned idempotent request id={} userId={}", stored.id(), userId);
                 return run(stored.id(), successStatus, action);
             }
-            throw new ConflictException(
+            throw new RequestInProgressException(
                     "A request with this Idempotency-Key is still being processed. Retry in a moment.");
         }
-        throw new ConflictException("Could not process this Idempotency-Key right now. Retry in a moment.");
+        throw new RequestInProgressException("Could not process this Idempotency-Key right now. Retry in a moment.");
     }
 
     private <T> IdempotentResult<T> run(long recordId, int successStatus, Supplier<T> action) {

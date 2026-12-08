@@ -40,6 +40,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     .header(HttpHeaders.RETRY_AFTER, String.valueOf(tooMany.retryAfterSeconds()))
                     .body(response.getBody());
         }
+        if (ex instanceof RequestInProgressException) {
+            return ResponseEntity.status(response.getStatusCode())
+                    .header(HttpHeaders.RETRY_AFTER, "1")
+                    .body(response.getBody());
+        }
         if (ex instanceof ReplayedErrorException) {
             return ResponseEntity.status(response.getStatusCode()).header("Idempotent-Replayed", "true")
                     .body(response.getBody());

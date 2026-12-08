@@ -218,3 +218,32 @@ holds only, before any database work.
 - The waiting room is one setting for all events.
 - The Lua scripts build some key names themselves, so they would need hash tags for Redis Cluster.
 
+## The browser keeps the Idempotency-Key until the answer is final
+The key is written to `localStorage` before the payment request is sent, and removed only after a definite answer
+(booked, declined, seats lost). After a timeout, a network error or a server error the page offers "Retry payment"
+with the same key, even after a reload. When unsure it keeps the key: keeping one too long is harmless, dropping
+it too early could charge twice. A component test and a real-browser run cover the timeout, reload and retry path.
+
+## "Still processing" is a 409 with Retry-After
+A final "seats lost, refunded" and a temporary "your first request is still running" were both 409, told apart
+only by their message. The client must treat them oppositely, so the temporary one now carries `Retry-After`.
+
+## Snapshot plus live updates on the client
+The seat map loads over REST and changes arrive over STOMP. Updates received while a snapshot is loading are
+replayed on top of it, a sold seat never reverts, and the map reloads after every reconnect and every 30 seconds.
+Expired holds are not broadcast, so the client frees them using `expiresAt`.
+
+## No state or data-fetching library
+Four pages and one live resource are handled with React state and a reducer. A larger app would benefit from a
+query library for caching and retries.
+
+## Known limitations of the web app
+- The access token is in `sessionStorage`, readable by any script on the page. An HttpOnly cookie would be safer
+  but needs CSRF protection on the backend.
+- Which seats are yours, and an unfinished payment, are remembered per browser only. On another device your held
+  seats appear as held by someone else until they expire.
+- Hold countdowns compare the server's expiry time with the browser's clock, so a wrong clock shows a wrong time.
+- A very small window remains between subscribing and loading in which an update can be missed; the periodic
+  reload corrects it.
+- Only development serving is set up; there is no production web server for the built files yet.
+

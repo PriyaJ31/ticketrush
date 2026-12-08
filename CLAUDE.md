@@ -74,3 +74,5 @@ Each table is added by a migration in the phase that first uses it.
 - Run backend: `cd backend && ./mvnw spring-boot:run`
 - Test (needs Docker running): `cd backend && ./mvnw verify`
 - Health: `curl http://localhost:8080/actuator/health`
+- Run frontend: `cd frontend && npm run dev` (http://localhost:5173)
+- Test frontend: `cd frontend && npm test && npm run build`

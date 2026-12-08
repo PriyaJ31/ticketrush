@@ -4,6 +4,7 @@
 
 ```mermaid
 flowchart LR
+    WEB[React web app] -->|REST /api and STOMP /ws| API
     API[Spring Boot API] --> PG[(PostgreSQL)]
     API --> R[(Redis)]
 ```
@@ -106,3 +107,10 @@ flowchart LR
 The rate limiter runs before every authenticated `/api` request. The waiting room is optional; when it is on,
 only seat holds require a pass, because a booking already requires holds. Both do their check-and-update inside
 a Redis Lua script, so parallel requests and several API instances see one consistent state.
+
+## Web app
+
+React, TypeScript, Vite and Tailwind. In development the Vite server forwards `/api` and `/ws` to the backend, so
+the browser sees a single origin. The logic that matters is kept out of the components in `src/lib`, where it is
+unit tested: merging seat snapshots with live updates, and deciding when an `Idempotency-Key` may be thrown away.
+

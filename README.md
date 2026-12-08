@@ -118,13 +118,35 @@ curl localhost:8080/api/events/1/waiting-room -H 'Authorization: Bearer PASTE_TO
 
 Every error uses one JSON shape: `timestamp`, `status`, `error`, `message`, `path`, `fieldErrors`.
 
+## Run the web app
+
+With the backend running, in another terminal (needs Node 22.12+; `npm install` is only needed the first time):
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173 (use `localhost`, not `127.0.0.1`: the live seat map only accepts that origin). Create an
+account, pick an event, click seats to hold them and pay. The "Test card" menu lets you try a decline or a provider
+timeout. Open a second browser window to watch seats change live.
+
 ## Test
 
-Docker must be running.
+Docker must be running for the backend tests.
 
 ```bash
 cd backend
 ./mvnw verify
+```
+
+Frontend type check, tests and build (no Docker or backend needed):
+
+```bash
+cd frontend
+npm test
+npm run build
 ```
 
 ## Stop
@@ -141,7 +163,7 @@ docker compose --env-file .env -f infra/docker-compose.yml down -v
 | Folder | Contents |
 |---|---|
 | `backend/` | Spring Boot API, packaged by feature |
-| `frontend/` | React app (planned) |
+| `frontend/` | React + TypeScript web app |
 | `loadtest/` | k6 load tests (planned) |
 | `infra/` | Docker Compose and monitoring config |
 | `docs/` | [Architecture](docs/architecture.md) and [design decisions](docs/design-decisions.md) |
