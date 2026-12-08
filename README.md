@@ -75,6 +75,8 @@ purchase and reuse it for every retry of that purchase. Sending the same key aga
 | `DELETE /api/events/{id}/seats/{seatId}/hold` | token | Release your hold |
 | `POST /api/bookings` | token + `Idempotency-Key` | Pay for and confirm a booking for seats you hold (max 6) |
 | `GET /api/bookings` | token | Your bookings |
+| `POST /api/events/{id}/waiting-room` | token | Join the queue (when the waiting room is on) |
+| `GET /api/events/{id}/waiting-room` | token | Your place: `WAITING`, `ADMITTED`, `NOT_JOINED` or `NOT_REQUIRED` |
 | `WS /ws` | public, read-only | STOMP: subscribe to `/topic/events/{id}/seats` |
 
 ## Live seat map and notifications
@@ -92,6 +94,27 @@ Each confirmed booking also writes an outbox row in the same database transactio
 to a Redis Stream and a consumer group logs a notification, so the app log shows a line like
 `NOTIFICATION to=m***@example.com subject="Booking #5 confirmed" ...`. Set `MESSAGING_ENABLED=false` to turn the
 workers off.
+
+## Waiting room and rate limiting
+
+**Rate limit** (on by default): each logged-in user may burst 20 requests, then 10 per second. Beyond that the
+API answers `429` with a `Retry-After` header. Tune it with `RATE_LIMIT_CAPACITY` and
+`RATE_LIMIT_REFILL_PER_SECOND`.
+
+**Waiting room** (off by default): start the API with it on, admitting one user every 3 seconds so you can watch:
+
+```bash
+cd backend
+WAITING_ROOM_ENABLED=true WAITING_ROOM_ADMIT_BATCH=1 WAITING_ROOM_ADMIT_INTERVAL_MS=3000 ./mvnw spring-boot:run
+```
+
+Holding a seat now answers `403` until you have been admitted. Join, then check your place until it says
+`ADMITTED`:
+
+```bash
+curl -X POST localhost:8080/api/events/1/waiting-room -H 'Authorization: Bearer PASTE_TOKEN_HERE'
+curl localhost:8080/api/events/1/waiting-room -H 'Authorization: Bearer PASTE_TOKEN_HERE'
+```
 
 Every error uses one JSON shape: `timestamp`, `status`, `error`, `message`, `path`, `fieldErrors`.
 

@@ -11,7 +11,7 @@ flowchart LR
 PostgreSQL and Redis run in Docker Compose; the API runs on the host during development.
 
 The backend is packaged by feature (`auth`, `event`, `seat`, `booking`, `payment`,
-`notification`, `common`), and each feature is layered controller -> service -> repository.
+`notification`, `waitingroom`, `common`), and each feature is layered controller -> service -> repository.
 
 ## Booking flow
 
@@ -88,6 +88,21 @@ action has actually happened (bookings are broadcast after commit). Broadcasting
 failure is logged and never fails a hold or a booking. A hold that simply expires is not broadcast;
 clients use the `expiresAt` from the HELD message to free the seat on their own clock.
 
-## Planned
+## Waiting room and rate limiting
 
-- Waiting room and per-user rate limiting
+```mermaid
+flowchart LR
+    U[User request] --> RL{Token bucket<br/>per user}
+    RL -->|empty| X[429 + Retry-After]
+    RL -->|token| J[Join waiting room]
+    J --> Q[(Sorted set<br/>by arrival number)]
+    T[Scheduler] -->|at most N per interval| Q
+    Q --> P[(Admission pass<br/>with TTL)]
+    P --> H{Hold request:<br/>pass present?}
+    H -->|no| F[403]
+    H -->|yes| S[Seat hold, then booking]
+```
+
+The rate limiter runs before every authenticated `/api` request. The waiting room is optional; when it is on,
+only seat holds require a pass, because a booking already requires holds. Both do their check-and-update inside
+a Redis Lua script, so parallel requests and several API instances see one consistent state.

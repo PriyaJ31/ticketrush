@@ -78,8 +78,8 @@ database connection busy. After commit, a failed release is only logged: the hol
 a paid booking must not turn into an error.
 
 ## Known limitations (deliberate for now)
-- A user can hold many seats and block them for ten minutes. A per-user cap or the rate limiter
-  (Phase 6) addresses this.
+- A user can hold many seats and block them for ten minutes. The rate limiter only slows this down; a per-user
+  cap on active holds would be needed to stop it.
 - Failed refunds are only recorded (`REFUND_FAILED`) and logged. A background reconciliation job would
   retry them and also catch a payment that succeeded when the server crashed before saving the booking.
 - Idempotency records are never deleted; production would expire them after about 24 hours.
@@ -183,3 +183,38 @@ long or too short; booking still goes through the server and the database.
   on reconnect, or a short re-fetch after subscribing, closes that gap.
 - Outbox rows and stream entries are only trimmed (the stream keeps about 10,000); a cleanup job for old
   published rows is future work.
+
+## Token bucket for rate limiting
+A bucket allows a short burst (a page load fires several requests) while capping the sustained rate. A fixed
+window counter is simpler but lets a client send twice the limit across a window boundary. The refill and spend
+happen in one Lua script using Redis's clock, so parallel requests cannot spend the same token and API instances
+with different clocks agree. A test fires 100 simultaneous requests at a bucket of 5 and expects exactly 5.
+
+## The rate limiter fails open
+If Redis cannot be reached, requests are allowed and a warning is logged. The limiter protects capacity; it is
+not what prevents double booking. Trade-off: no throttling during a Redis outage.
+
+## Waiting room: sorted set plus expiring passes
+The queue is a Redis sorted set scored by an arrival counter, which is strictly first come, first served (clock
+timestamps could tie or disagree between instances). Admission moves users from the front of the queue to a pass
+key with a TTL, in one script, so nobody can be lost between the two. Users poll for their position, which is a
+Redis-only read.
+
+## The admission rate is enforced in Redis, not by the scheduler
+Each instance runs its own ticker, so a rate based on tick frequency would double with two instances. Instead the
+admit script first claims a per-event gate key that lasts one interval. A test calls admission 30 times at once
+and expects exactly one batch.
+
+## The waiting room is a switch, off by default
+Detecting "high traffic" automatically needs thresholds, hysteresis and a way to handle users already shopping.
+A setting is predictable and testable, and an operator turns it on before a big sale. The pass is checked on seat
+holds only, before any database work.
+
+## Known limitations of Phase 6
+- Rate limits apply to logged-in users only. Login and registration are not limited, so password guessing is
+  slowed only by BCrypt; limiting by IP address would be the fix.
+- People who leave the queue still get admitted in turn and waste that slot until the pass expires. Dropping
+  users who stop polling would fix it.
+- The waiting room is one setting for all events.
+- The Lua scripts build some key names themselves, so they would need hash tags for Redis Cluster.
+

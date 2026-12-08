@@ -19,7 +19,7 @@ High-concurrency ticket booking platform. Portfolio project.
 - Actuator + Micrometer + Prometheus + Grafana. GitHub Actions CI.
 
 ## Layout
-- `backend/`: Spring Boot, package-by-feature: `auth`, `event`, `seat`, `booking`, `payment`, `notification`, `common`
+- `backend/`: Spring Boot, package-by-feature: `auth`, `event`, `seat`, `booking`, `payment`, `notification`, `waitingroom`, `common`
 - `frontend/`: React app
 - `loadtest/`: k6 scripts
 - `infra/`: docker-compose.yml, prometheus.yml, Grafana dashboards

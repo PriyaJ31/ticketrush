@@ -1,11 +1,6 @@
 spring:
   application:
     name: ticketrush
-  task:
-    scheduling:
-      # One thread for the messaging ticker, one for WebSocket heartbeats.
-      pool:
-        size: 2
   config:
     # Loads ../.env when run from backend/. Real environment variables take precedence.
     import: optional:file:../.env[.properties]
@@ -55,6 +50,22 @@ app:
     # A delivered-but-unacknowledged message is retried after this long, and dead-lettered after max-deliveries.
     retry-after: 30s
     max-deliveries: 5
+  rate-limit:
+    # Per logged-in user: a burst of up to 'capacity' requests, then 'refill-per-second' sustained.
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    capacity: ${RATE_LIMIT_CAPACITY:20}
+    refill-per-second: ${RATE_LIMIT_REFILL_PER_SECOND:10}
+  waiting-room:
+    # Off by default. When on, a user must be admitted from the queue before holding seats.
+    enabled: ${WAITING_ROOM_ENABLED:false}
+    # Runs the admission ticker (only matters when enabled).
+    scheduling-enabled: true
+    # At most this many users per event are admitted per interval.
+    admit-batch: ${WAITING_ROOM_ADMIT_BATCH:10}
+    admit-interval: ${WAITING_ROOM_ADMIT_INTERVAL_MS:1000}ms
+    # How long an admitted user may hold seats before having to queue again.
+    admission-ttl: ${WAITING_ROOM_ADMISSION_TTL_SECONDS:600}s
+    poll-interval: 200ms
   websocket:
     allowed-origins: ${WEBSOCKET_ALLOWED_ORIGINS:http://localhost:5173}
   seed:

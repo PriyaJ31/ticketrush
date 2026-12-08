@@ -35,6 +35,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Object> handleApiException(ApiException ex, HttpServletRequest request) {
         ResponseEntity<Object> response = build(ex.getStatus(), ex.getMessage(), request.getRequestURI(), List.of());
+        if (ex instanceof TooManyRequestsException tooMany) {
+            return ResponseEntity.status(response.getStatusCode())
+                    .header(HttpHeaders.RETRY_AFTER, String.valueOf(tooMany.retryAfterSeconds()))
+                    .body(response.getBody());
+        }
         if (ex instanceof ReplayedErrorException) {
             return ResponseEntity.status(response.getStatusCode()).header("Idempotent-Replayed", "true")
                     .body(response.getBody());

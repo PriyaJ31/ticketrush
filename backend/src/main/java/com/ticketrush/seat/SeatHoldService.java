@@ -2,6 +2,7 @@ package com.ticketrush.seat;
 
 import com.ticketrush.common.ConflictException;
 import com.ticketrush.common.NotFoundException;
+import com.ticketrush.waitingroom.WaitingRoomService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -21,10 +22,13 @@ public class SeatHoldService {
     private final SeatHoldRepository holds;
     private final HoldProperties properties;
     private final SeatUpdatePublisher updates;
+    private final WaitingRoomService waitingRoom;
     private final Clock clock;
 
     public SeatHoldService(SeatRepository seatRepository, SeatHoldRepository holds,
-                           HoldProperties properties, SeatUpdatePublisher updates, Clock clock) {
+                           HoldProperties properties, SeatUpdatePublisher updates,
+                           WaitingRoomService waitingRoom, Clock clock) {
+        this.waitingRoom = waitingRoom;
         this.updates = updates;
         this.seatRepository = seatRepository;
         this.holds = holds;
@@ -33,6 +37,8 @@ public class SeatHoldService {
     }
 
     public HoldResponse hold(Long userId, Long eventId, Long seatId) {
+        // First, so that users who are still queueing never reach the database.
+        waitingRoom.requireAdmitted(userId, eventId);
         Seat seat = seatRepository.findByIdAndEventId(seatId, eventId)
                 .orElseThrow(() -> new NotFoundException("Seat " + seatId + " not found for event " + eventId));
         if (seat.getStatus() == SeatStatus.BOOKED) {
