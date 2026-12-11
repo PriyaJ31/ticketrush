@@ -1,6 +1,6 @@
 # Architecture
 
-## Current
+## System overview
 
 ```mermaid
 flowchart LR
@@ -127,4 +127,16 @@ flowchart LR
 Micrometer exposes standard metrics (requests, latency, JVM, connection pool, web threads) and business ones:
 holds, bookings, payments, notifications, rate limiting, queue size and outbox backlog. The load test is judged by
 the database afterwards, not only by HTTP responses. Results are in [benchmarks.md](benchmarks.md).
+
+## Delivery
+
+```mermaid
+flowchart LR
+    PUSH[Push or pull request] --> B[Backend tests]
+    PUSH --> F[Frontend check, tests, build]
+    PUSH --> L[Small load test plus database checks]
+```
+
+Three independent GitHub Actions jobs, defined in `.github/workflows/ci.yml`. They run the same commands as a
+developer does locally. Failure logs and test reports are kept as workflow artifacts.
 

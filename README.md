@@ -1,126 +1,108 @@
 # TicketRush
 
-A high-concurrency ticket booking platform. Design goal: **zero double bookings under heavy
-concurrent load, with idempotent payments.**
+[![CI](https://github.com/PriyaJ31/ticketrush/actions/workflows/ci.yml/badge.svg)](https://github.com/PriyaJ31/ticketrush/actions/workflows/ci.yml)
 
-> Work in progress. Done so far: project setup, JWT authentication, event and seat APIs, Redis seat holds, race-safe booking, and idempotent mock payments.
+A ticket-booking platform built around one promise: **no seat is ever sold twice, and no customer is ever charged
+twice, even when thousands of people click at the same moment.** It runs entirely on a laptop with free tools.
 
-## Stack
+It was load-tested with **5000 users competing for 500 seats: exactly 500 were sold, with zero double bookings**,
+and a harsher run in which holds expire during payment ended with every late payer refunded
+(see [results](#results)).
 
-Java 21, Spring Boot 4.1, PostgreSQL 18, Redis 8, Flyway, JUnit 5 and Testcontainers.
+## How it works
 
-## Run locally
+```mermaid
+flowchart LR
+    WEB["React web app"] -->|"REST /api"| API
+    WEB <-->|"STOMP /ws, live seat map"| API
+    API["Spring Boot API"] --> PG[("PostgreSQL: source of truth")]
+    API --> R[("Redis: holds, queue, rate limits, streams")]
+    API -.->|"/actuator/prometheus"| PROM[Prometheus] --> GRAF[Grafana]
+```
 
-Prerequisites: JDK 21 and Docker Desktop. Edit `.env` after copying it and set `POSTGRES_PASSWORD`.
+Two layers protect every seat. **Redis** hands out a ten-minute hold to the first user who asks, which keeps things
+fair and fast. **PostgreSQL** is the only place a seat becomes sold, and it enforces that with optimistic locking
+and a unique constraint, so even a wrong or empty Redis cannot cause a double booking.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant API as API
+    participant R as Redis
+    participant DB as PostgreSQL
+    participant PSP as Payment provider (mock)
+
+    C->>API: hold seat
+    API->>R: SET seat key NX EX 600
+    R-->>API: OK for the first caller only
+    C->>API: book + Idempotency-Key
+    API->>DB: claim the key (a retry gets the stored answer)
+    API->>R: do I still hold every seat?
+    API->>PSP: charge (no DB transaction open)
+    API->>DB: one transaction: seats BOOKED, booking, outbox event
+    Note over API,DB: Lost the race? The transaction rolls back and the payment is refunded
+    API-->>C: 201 booking
+```
+
+More diagrams and the reasoning are in [docs/architecture.md](docs/architecture.md) and
+[docs/design-decisions.md](docs/design-decisions.md).
+
+## What it guarantees, and how that is checked
+
+| Guarantee | How | Evidence |
+|---|---|---|
+| A seat is sold at most once | Redis hold, `@Version` optimistic lock and `UNIQUE (event_id, seat_id)` | 100+ parallel bookings of one seat: exactly one wins. Removing the safeguards makes these tests fail. Ten consistency queries after each load test |
+| A retry never charges twice | `Idempotency-Key` with the answer stored, plus unique constraints on payments and bookings | Replay, timeout and lost-response tests; replays inside the load test |
+| Paid but lost the seat? Refunded | The database decides, then the payment is refunded | 144 automatic refunds in the load test with expiring holds |
+| A booking and its notification never disagree | Transactional outbox, Redis Streams, deduplicating consumer | Tests for crashes, duplicates and poison messages |
+| A traffic spike does not take the system down | Per-user token-bucket rate limit and an optional waiting room | Exact-count tests under 100 parallel callers |
+
+## Results
+
+Single runs on one laptop that also ran the database, Redis and the load generator. Full details and caveats are in
+[docs/benchmarks.md](docs/benchmarks.md).
+
+| 5000 users at once, 500 seats | |
+|---|---|
+| Seats sold / seats sold twice | 500 / **0** |
+| Unexpected responses | 0 of 30,319 requests |
+| Throughput | about 1180 requests per second |
+| Latency (median / 95th percentile) | 3.3 s / 5.0 s, with the machine's CPU at 100% |
+| Paid-then-refused users in the expiring-holds run | 144, all refunded |
+
+The latency is high because everything shared one machine; it is not a capacity figure for the application.
+
+## Tech stack
+
+| Area | Tools |
+|---|---|
+| Backend | Java 21, Spring Boot 4.1, Spring Security with JWT, JPA, Flyway |
+| Data | PostgreSQL 18, Redis 8 (holds, queue, rate limits, Streams) |
+| Live updates | STOMP over WebSocket |
+| Web app | React, TypeScript, Vite, Tailwind CSS |
+| Tests | JUnit 5, Testcontainers, Vitest, k6 |
+| Operations | Docker Compose, Micrometer, Prometheus, Grafana, GitHub Actions |
+
+Everything is free to run and nothing needs a cloud account.
+
+## Quick start
+
+You need JDK 21, Docker Desktop and Node 22.12 or newer.
 
 ```bash
 cp .env.example .env
+```
+
+Open `.env` and set `POSTGRES_PASSWORD` and `JWT_SECRET` (for example with the output of `openssl rand -hex 32`).
+Then start the database and Redis, and the API:
+
+```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
 cd backend
 ./mvnw spring-boot:run
 ```
 
-In a second terminal:
-
-```bash
-curl http://localhost:8080/actuator/health
-```
-
-## Try the API
-
-With the app running (set `SEED_ENABLED=true` in `.env` to load three demo events):
-
-```bash
-curl -X POST localhost:8080/api/auth/register -H 'Content-Type: application/json' -d '{"email":"me@example.com","password":"correct-horse-battery","fullName":"Me"}'
-curl -X POST localhost:8080/api/auth/login -H 'Content-Type: application/json' -d '{"email":"me@example.com","password":"correct-horse-battery"}'
-curl localhost:8080/api/events
-curl localhost:8080/api/events/1/seats
-curl localhost:8080/api/auth/me -H 'Authorization: Bearer PASTE_TOKEN_HERE'
-```
-
-Book a seat (use the token from login, and ids from the events and seats calls):
-
-```bash
-curl -X POST localhost:8080/api/events/1/seats/5/hold -H 'Authorization: Bearer PASTE_TOKEN_HERE'
-curl -X POST localhost:8080/api/bookings -H 'Authorization: Bearer PASTE_TOKEN_HERE' -H 'Idempotency-Key: PASTE_A_NEW_UUID' -H 'Content-Type: application/json' -d '{"eventId":1,"seatIds":[5],"paymentMethod":"tok_success"}'
-```
-
-Booking charges the (mock) payment provider and **needs an `Idempotency-Key` header**: generate a new UUID per
-purchase and reuse it for every retry of that purchase. Sending the same key again returns the original result
-(header `Idempotent-Replayed: true`) and never charges twice.
-
-| `paymentMethod` | Mock provider behaviour |
-|---|---|
-| `tok_success` (or omitted, by default) | Charge succeeds |
-| `tok_decline` | Card declined: `402` |
-| `tok_timeout` | Charge goes through but the response is lost: `504`; retry with the same key |
-
-| Booking response | Meaning |
-|---|---|
-| `201` | Booked and paid |
-| `402` | Payment declined (final) |
-| `409` | Seats lost: no hold, or taken while paying (then refunded), or the same key is still in progress |
-| `422` | The same `Idempotency-Key` was reused for a different request |
-| `504` | Payment provider timed out, outcome unknown: retry with the same key |
-
-| Endpoint | Auth | Purpose |
-|---|---|---|
-| `POST /api/auth/register` | public | Create an account |
-| `POST /api/auth/login` | public | Returns a JWT access token |
-| `GET /api/auth/me` | token | Current user |
-| `GET /api/events` | public | List events |
-| `GET /api/events/{id}` | public | Event details |
-| `GET /api/events/{id}/seats` | public | Seat map: `AVAILABLE`, `HELD` or `BOOKED` |
-| `POST /api/events/{id}/seats/{seatId}/hold` | token | Hold a seat for 10 minutes |
-| `DELETE /api/events/{id}/seats/{seatId}/hold` | token | Release your hold |
-| `POST /api/bookings` | token + `Idempotency-Key` | Pay for and confirm a booking for seats you hold (max 6) |
-| `GET /api/bookings` | token | Your bookings |
-| `POST /api/events/{id}/waiting-room` | token | Join the queue (when the waiting room is on) |
-| `GET /api/events/{id}/waiting-room` | token | Your place: `WAITING`, `ADMITTED`, `NOT_JOINED` or `NOT_REQUIRED` |
-| `WS /ws` | public, read-only | STOMP: subscribe to `/topic/events/{id}/seats` |
-
-## Live seat map and notifications
-
-Watch seat changes as they happen (needs Node 22+; no login needed). Run it from the project root, the folder that contains `docs/`:
-
-```bash
-node docs/examples/watch-seats.mjs 1
-```
-
-Hold and book a seat from another terminal and the watcher prints `HELD`, then `BOOKED`. A browser connects to
-`ws://localhost:8080/ws` with STOMP and subscribes to `/topic/events/{id}/seats`; the connection is read-only.
-
-Each confirmed booking also writes an outbox row in the same database transaction. A background worker moves it
-to a Redis Stream and a consumer group logs a notification, so the app log shows a line like
-`NOTIFICATION to=m***@example.com subject="Booking #5 confirmed" ...`. Set `MESSAGING_ENABLED=false` to turn the
-workers off.
-
-## Waiting room and rate limiting
-
-**Rate limit** (on by default): each logged-in user may burst 20 requests, then 10 per second. Beyond that the
-API answers `429` with a `Retry-After` header. Tune it with `RATE_LIMIT_CAPACITY` and
-`RATE_LIMIT_REFILL_PER_SECOND`.
-
-**Waiting room** (off by default): start the API with it on, admitting one user every 3 seconds so you can watch:
-
-```bash
-cd backend
-WAITING_ROOM_ENABLED=true WAITING_ROOM_ADMIT_BATCH=1 WAITING_ROOM_ADMIT_INTERVAL_MS=3000 ./mvnw spring-boot:run
-```
-
-Holding a seat now answers `403` until you have been admitted. Join, then check your place until it says
-`ADMITTED`:
-
-```bash
-curl -X POST localhost:8080/api/events/1/waiting-room -H 'Authorization: Bearer PASTE_TOKEN_HERE'
-curl localhost:8080/api/events/1/waiting-room -H 'Authorization: Bearer PASTE_TOKEN_HERE'
-```
-
-Every error uses one JSON shape: `timestamp`, `status`, `error`, `message`, `path`, `fieldErrors`.
-
-## Run the web app
-
-With the backend running, in another terminal (needs Node 22.12+; `npm install` is only needed the first time):
+In a second terminal, start the web app:
 
 ```bash
 cd frontend
@@ -128,66 +110,64 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 (use `localhost`, not `127.0.0.1`: the live seat map only accepts that origin). Create an
-account, pick an event, click seats to hold them and pay. The "Test card" menu lets you try a decline or a provider
-timeout. Open a second browser window to watch seats change live.
+Open http://localhost:5173 (use `localhost`, not `127.0.0.1`: the live seat map only accepts that origin), create an
+account and book a seat. The "Test card" menu lets you try a decline or a payment timeout, and a second browser
+window shows seats changing live. API examples are in [docs/api.md](docs/api.md).
 
-## Monitoring
+### Optional extras
 
-Prometheus and Grafana are optional. With the backend running:
+Monitoring, with a dashboard at http://localhost:3000 (no login):
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml --profile monitoring up -d --build
 ```
 
-Open the dashboard at http://localhost:3000 (no login) and Prometheus at http://localhost:9090. Use `--build`
-again after editing anything under `infra/`, because the settings are copied into the images. No container mounts a
-folder from your machine.
-
-## Load test
-
-With the backend running, from the project root (needs Docker and Node):
+The load test (needs the API running; creates 5000 users, a new event, runs k6, then checks the database):
 
 ```bash
 ./loadtest/run.sh
 ```
 
-It creates 5000 test users (takes a minute), a new 500-seat event, runs k6, then checks the database and fails if
-anything is inconsistent. For a quick run: `USERS=100 VUS=50 ./loadtest/run.sh`. Results from this project are in
-[docs/benchmarks.md](docs/benchmarks.md). The test leaves its events and users in your database.
+It leaves its events and users in your database. For a quick run use `USERS=100 VUS=50 ./loadtest/run.sh`.
 
-## Test
-
-Docker must be running for the backend tests.
-
-```bash
-cd backend
-./mvnw verify
-```
-
-Frontend type check, tests and build (no Docker or backend needed):
-
-```bash
-cd frontend
-npm test
-npm run build
-```
-
-## Stop
+### Stop
 
 The first command keeps your data; the second (`-v`) deletes it.
 
 ```bash
-docker compose --env-file .env -f infra/docker-compose.yml down
-docker compose --env-file .env -f infra/docker-compose.yml down -v
+docker compose --env-file .env -f infra/docker-compose.yml --profile monitoring down
+docker compose --env-file .env -f infra/docker-compose.yml --profile monitoring down -v
 ```
 
-## Layout
+## Tests and CI
+
+```bash
+cd backend && ./mvnw verify
+cd frontend && npm test && npm run build
+```
+
+The backend tests need Docker: they start real PostgreSQL and Redis containers, because locking and constraint
+behaviour is the point of the project. There are 140 backend and 27 frontend tests.
+
+On every push and pull request, [GitHub Actions](.github/workflows/ci.yml) runs the backend tests, the frontend type
+check, tests and build, and a small load test (300 users) that fails if the database is left inconsistent.
+
+## Project layout
 
 | Folder | Contents |
 |---|---|
-| `backend/` | Spring Boot API, packaged by feature |
-| `frontend/` | React + TypeScript web app |
-| `loadtest/` | k6 load test and database consistency checks |
-| `infra/` | Docker Compose and monitoring config |
-| `docs/` | [Architecture](docs/architecture.md) and [design decisions](docs/design-decisions.md), [benchmarks](docs/benchmarks.md) |
+| `backend/` | Spring Boot API, one package per feature (`auth`, `event`, `seat`, `booking`, `payment`, `notification`, `waitingroom`, `common`) |
+| `frontend/` | React and TypeScript web app |
+| `loadtest/` | k6 scenario, user setup and the database consistency checks |
+| `infra/` | Docker Compose, Prometheus and Grafana configuration |
+| `docs/` | [Architecture](docs/architecture.md), [design decisions](docs/design-decisions.md), [API](docs/api.md), [benchmarks](docs/benchmarks.md) |
+
+## Known limits and next steps
+
+- Payments are a mock. A failed refund is only recorded for manual follow-up; a reconciliation job would retry it.
+- The live seat map uses an in-memory broker, so it works for a single API instance only.
+- No cancellation flow yet, and old outbox and idempotency rows are never cleaned up.
+- Logins are not rate limited, and the access token lives in the browser's `sessionStorage`.
+- There is no deployment setup; the project is built to run locally.
+
+The full list, with the reasoning behind each choice, is in [docs/design-decisions.md](docs/design-decisions.md).

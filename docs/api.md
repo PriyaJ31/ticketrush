@@ -1,0 +1,97 @@
+# API reference
+
+Base URL `http://localhost:8080`. Every error uses one JSON shape: `timestamp`, `status`, `error`, `message`, `path`,
+`fieldErrors`. Set `SEED_ENABLED=true` in `.env` to load three demo events.
+
+## Try it with curl
+
+```bash
+curl -X POST localhost:8080/api/auth/register -H 'Content-Type: application/json' -d '{"email":"me@example.com","password":"correct-horse-battery","fullName":"Me"}'
+curl -X POST localhost:8080/api/auth/login -H 'Content-Type: application/json' -d '{"email":"me@example.com","password":"correct-horse-battery"}'
+curl localhost:8080/api/events
+curl localhost:8080/api/events/1/seats
+curl localhost:8080/api/auth/me -H 'Authorization: Bearer PASTE_TOKEN_HERE'
+```
+
+Book a seat (use the token from login, and ids from the events and seats calls):
+
+```bash
+curl -X POST localhost:8080/api/events/1/seats/5/hold -H 'Authorization: Bearer PASTE_TOKEN_HERE'
+curl -X POST localhost:8080/api/bookings -H 'Authorization: Bearer PASTE_TOKEN_HERE' -H 'Idempotency-Key: PASTE_A_NEW_UUID' -H 'Content-Type: application/json' -d '{"eventId":1,"seatIds":[5],"paymentMethod":"tok_success"}'
+```
+
+## Endpoints
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `POST /api/auth/register` | public | Create an account |
+| `POST /api/auth/login` | public | Returns a JWT access token |
+| `GET /api/auth/me` | token | Current user |
+| `GET /api/events` | public | List events |
+| `GET /api/events/{id}` | public | Event details |
+| `GET /api/events/{id}/seats` | public | Seat map: `AVAILABLE`, `HELD` or `BOOKED` |
+| `POST /api/events/{id}/seats/{seatId}/hold` | token | Hold a seat for 10 minutes |
+| `DELETE /api/events/{id}/seats/{seatId}/hold` | token | Release your hold |
+| `POST /api/bookings` | token + `Idempotency-Key` | Pay for and confirm a booking for seats you hold (max 6) |
+| `GET /api/bookings` | token | Your bookings |
+| `POST /api/events/{id}/waiting-room` | token | Join the queue (when the waiting room is on) |
+| `GET /api/events/{id}/waiting-room` | token | Your place: `WAITING`, `ADMITTED`, `NOT_JOINED` or `NOT_REQUIRED` |
+| `WS /ws` | public, read-only | STOMP: subscribe to `/topic/events/{id}/seats` |
+| `GET /actuator/health` | public | Health of the API and its dependencies |
+| `GET /actuator/prometheus` | public | Metrics for Prometheus |
+
+## Booking and idempotency
+
+Booking charges the (mock) payment provider and **needs an `Idempotency-Key` header**: generate a new UUID per
+purchase and reuse it for every retry of that purchase. Sending the same key again returns the original result
+(header `Idempotent-Replayed: true`) and never charges twice.
+
+| `paymentMethod` | Mock provider behaviour |
+|---|---|
+| `tok_success` (or omitted, by default) | Charge succeeds |
+| `tok_decline` | Card declined: `402` |
+| `tok_timeout` | Charge goes through but the response is lost: `504`; retry with the same key |
+
+| Booking response | Meaning |
+|---|---|
+| `201` | Booked and paid |
+| `402` | Payment declined (final) |
+| `409` | Seats lost: no hold, or taken while paying (then refunded). With a `Retry-After` header it means the same key is still being processed: retry with the same key |
+| `422` | The same `Idempotency-Key` was reused for a different request |
+| `429` | Rate limit reached: wait `Retry-After` seconds |
+| `504` | Payment provider timed out, outcome unknown: retry with the same key |
+
+## Rate limit and waiting room
+
+**Rate limit** (on by default): each logged-in user may burst 20 requests, then 10 per second, then gets `429` with
+`Retry-After`. Tune with `RATE_LIMIT_CAPACITY` and `RATE_LIMIT_REFILL_PER_SECOND`.
+
+**Waiting room** (off by default): start the API with it on, admitting one user every 3 seconds so you can watch:
+
+```bash
+cd backend
+WAITING_ROOM_ENABLED=true WAITING_ROOM_ADMIT_BATCH=1 WAITING_ROOM_ADMIT_INTERVAL_MS=3000 ./mvnw spring-boot:run
+```
+
+Holding a seat then answers `403` until you are admitted. Join, then poll your place until it says `ADMITTED`:
+
+```bash
+curl -X POST localhost:8080/api/events/1/waiting-room -H 'Authorization: Bearer PASTE_TOKEN_HERE'
+curl localhost:8080/api/events/1/waiting-room -H 'Authorization: Bearer PASTE_TOKEN_HERE'
+```
+
+## Live seat map and notifications
+
+Watch seat changes as they happen (needs Node 22+; no login needed). Run it from the project root:
+
+```bash
+node docs/examples/watch-seats.mjs 1
+```
+
+Hold and book a seat from another terminal and the watcher prints `HELD`, then `BOOKED`. A browser connects to
+`ws://localhost:8080/ws` with STOMP and subscribes to `/topic/events/{id}/seats`; the connection is read-only.
+
+Each confirmed booking also writes an outbox row in the same database transaction. A background worker moves it to
+a Redis Stream and a consumer group logs a notification, so the app log shows a line like
+`NOTIFICATION to=m***@example.com subject="Booking #5 confirmed" ...`. Set `MESSAGING_ENABLED=false` to turn the
+workers off.

@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only token: these jobs only build and test, so they must not be able to change the repository.
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      # The tests start real PostgreSQL and Redis containers (Testcontainers); the runner provides Docker.
+      - name: Test
+        working-directory: backend
+        run: ./mvnw -B verify
+      - name: Keep test reports if something failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-reports
+          path: backend/target/surefire-reports
+          if-no-files-found: ignore
+
+  frontend:
+    name: Frontend type check, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # Includes the TypeScript type check.
+      - run: npm run build
+
+  # A small version of the Phase 8 load test. It checks that the data stays consistent, not how fast it is:
+  # shared CI machines are far too noisy for timing numbers.
+  consistency-under-load:
+    name: Consistency under load (small)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Create a throwaway configuration with random secrets
+        run: |
+          sed -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=ci-$(openssl rand -hex 12)|" \
+              -e "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" \
+              .env.example > .env
+      - name: Start PostgreSQL and Redis
+        run: docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
+      - name: Build and start the API
+        working-directory: backend
+        run: |
+          ./mvnw -B -q -DskipTests package
+          nohup java -jar target/ticketrush-backend-0.1.0-SNAPSHOT.jar > ../api.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8080/actuator/health > /dev/null && exit 0
+            sleep 1
+          done
+          echo "The API did not become healthy"
+          tail -50 ../api.log
+          exit 1
+      - name: Load test (300 users, 500 seats) and database checks
+        run: USERS=300 VUS=100 ./loadtest/run.sh
+      - name: Keep logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-test-logs
+          path: |
+            api.log
+            loadtest/results
+          if-no-files-found: ignore

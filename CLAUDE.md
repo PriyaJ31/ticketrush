@@ -69,6 +69,9 @@ Each table is added by a migration in the phase that first uses it.
 8. Observability + k6 load tests (e.g. 5000 users, 500 seats) + SQL check for double bookings.
 9. GitHub Actions CI, README (Mermaid diagram, setup, benchmarks), design-decisions.md.
 
+## Status
+All nine phases are complete. Further work should be small, tested and follow the rules above.
+
 ## Commands
 - Start services: `docker compose --env-file .env -f infra/docker-compose.yml up -d --wait`
 - Run backend: `cd backend && ./mvnw spring-boot:run`
@@ -78,4 +81,5 @@ Each table is added by a migration in the phase that first uses it.
 - Test frontend: `cd frontend && npm test && npm run build`
 - Monitoring: `docker compose --env-file .env -f infra/docker-compose.yml --profile monitoring up -d --build`
 - Load test (API running): `./loadtest/run.sh`
+- CI: `.github/workflows/ci.yml` runs backend tests, frontend check/tests/build and a small load test on every push.
 - No bind mounts of host folders into containers: Docker Desktop has no access to them.
