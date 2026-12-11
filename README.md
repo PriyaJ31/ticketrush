@@ -200,3 +200,7 @@ check, tests and build, and a small load test (300 users) that fails if the data
 - There is no deployment setup; the project is built to run locally.
 
 The full list, with the reasoning behind each choice, is in [docs/design-decisions.md](docs/design-decisions.md).
+
+## License
+
+Released under the [MIT License](LICENSE).
