@@ -47,6 +47,35 @@ sequenceDiagram
 More diagrams and the reasoning are in [docs/architecture.md](docs/architecture.md) and
 [docs/design-decisions.md](docs/design-decisions.md).
 
+## Screenshots
+
+The live seat map. Grey seats are free, orange are held by someone else, dark ones are sold, and green are yours.
+Choosing seats starts a 10-minute countdown. The page updates by itself as other people act.
+
+![Seat map with three seats chosen and the checkout panel](docs/screenshots/seat-map.png)
+
+If a payment times out, the page does not guess. It says the outcome is unknown and offers a retry that reuses the
+same idempotency key, so the customer cannot be charged twice.
+
+![Checkout after a payment timeout, offering a safe retry](docs/screenshots/payment-retry.png)
+
+When demand is high, the waiting room lets people in at a fixed rate and shows their place in line.
+
+![Waiting room showing the queue position](docs/screenshots/waiting-room.png)
+
+The Grafana dashboard during the 5000-user load test (12 panels, provisioned from files).
+
+![Grafana dashboard recorded during the load test](docs/screenshots/grafana.png)
+
+<details>
+<summary>More: event list and My bookings</summary>
+
+![Event list](docs/screenshots/events.png)
+
+![My bookings](docs/screenshots/my-bookings.png)
+
+</details>
+
 ## What it guarantees, and how that is checked
 
 | Guarantee | How | Evidence |

@@ -21,3 +21,6 @@ dist/
 # Load test output (the token file holds real access tokens)
 loadtest/.tokens.json
 loadtest/results/
+
+# Local instructions for the coding assistant; not part of the project
+CLAUDE.md
